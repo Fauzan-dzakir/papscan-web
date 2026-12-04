@@ -1,0 +1,425 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Button, ButtonLink } from '../../../components/ui/Button'
+import { PageHeader } from '../../../components/ui/Card'
+import { ResultBadge, StatusBadge } from '../../../components/ui/Badge'
+import { PillAction } from '../../../components/ui/Dropdown'
+import { Avatar, CellThumb, Crumbs } from '../../../components/ui/Misc'
+import { Fi } from '../../../components/ui/Icon'
+import { cx } from '../../../lib/cx'
+import { groupOf } from '../../../lib/cells'
+import { detectedCells, fields, sampleResults } from '../../../mocks/analysis'
+import { getExam, getPatient } from '../../../services/api'
+import { useApp } from '../../../context/AppContext'
+import type { CellType, ExamRecord, ExamStatus, Patient } from '../../../types'
+
+/** Tampilan status: warna, ikon, dan kalimat penjelas */
+const STATUS: Record<ExamStatus, { icon: string; tone: string; ring: string; text: string }> = {
+  'Perlu ditinjau': { icon: 'time-check', tone: 'bg-warn-bg text-warn-fg', ring: 'ring-[#FCD34D]', text: 'Ada sel dengan keyakinan model di bawah batas. Dokter perlu meninjau sebelum hasil final.' },
+  'Menunggu verifikasi': { icon: 'hourglass-end', tone: 'bg-[#EEF0F4] text-ink-2', ring: 'ring-line', text: 'Analisis selesai, tetapi belum diverifikasi oleh dokter.' },
+  Terverifikasi: { icon: 'badge-check', tone: 'bg-ok-bg text-ok-fg', ring: 'ring-[#86EFAC]', text: 'Semua hasil model sudah diperiksa dan disetujui dokter.' },
+  Dikoreksi: { icon: 'pencil', tone: 'bg-violet-bg text-violet-fg', ring: 'ring-[#C4B5FD]', text: 'Dokter mengoreksi sebagian hasil. Koreksi masuk dataset feedback untuk melatih model.' },
+}
+
+export default function RiwayatDetail() {
+  const { id = '' } = useParams()
+  const [sp] = useSearchParams()
+  const [e, setE] = useState<ExamRecord | null>(null)
+  const [p, setP] = useState<Patient | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+  const [field, setField] = useState('f1')
+  const { threshold } = useApp()
+
+  useEffect(() => {
+    getExam(id).then((x) => {
+      setE({ ...x, id })
+      getPatient(x.patientId).then(setP)
+    })
+  }, [id])
+
+  useEffect(() => {
+    if (e && sp.get('cetak')) setTimeout(() => window.print(), 400)
+  }, [e, sp])
+
+  if (!e) return <div className="py-20 text-center text-ink-3">Memuat…</div>
+
+  // contoh hasil per sel (dari analisis Siti Aminah); sel 3 dikoreksi bila status Dikoreksi
+  const corrected = e.status === 'Dikoreksi'
+  // pemeriksaan Normal hanya menampilkan contoh sel kelompok normal agar konsisten dengan kesimpulan
+  const rows = sampleResults
+    .filter((r) => e.result === 'Abnormal' || groupOf(r.predicted) === 'Normal')
+    .slice(0, Math.min(5, e.cells))
+    .map((r) => {
+      const fin: CellType = corrected && r.id === 3 ? 'Metaplastic' : r.predicted
+      return { r, fin, corrected: corrected && r.id === 3, pos: detectedCells.find((c) => c.id === r.id)! }
+    })
+  const abn = rows.filter((x) => groupOf(x.fin) === 'Abnormal')
+  const low = rows.filter((x) => x.r.confidence < threshold)
+  const isAbn = e.result === 'Abnormal'
+  const verified = e.status === 'Terverifikasi' || e.status === 'Dikoreksi'
+  const st = STATUS[e.status]
+  const avgConf = Math.round(rows.reduce((s, x) => s + x.r.confidence, 0) / rows.length)
+  const usedFields = fields.filter((f) => rows.some((x) => x.pos.field === f.id))
+  const curField = usedFields.find((f) => f.id === field) ?? usedFields[0]
+
+  const timeline = [
+    { icon: 'cloud-upload-alt', t: 'Gambar diupload', d: `${e.date}, ${e.time}`, done: true },
+    { icon: 'microscope', t: 'Dianalisis model', d: `${e.model} · ${rows.length} sel`, done: true },
+    { icon: 'eye', t: 'Ditinjau dokter', d: verified ? e.doctor : 'Menunggu', done: verified },
+    { icon: corrected ? 'pencil' : 'badge-check', t: corrected ? 'Dikoreksi & final' : 'Terverifikasi', d: verified ? 'Hasil final' : 'Belum final', done: verified },
+  ]
+
+  return (
+    <>
+      <PageHeader
+        crumbs={<Crumbs items={[{ label: 'Riwayat Pemeriksaan', to: '/dokter/riwayat' }, { label: e.id }]} />}
+        title="Detail Pemeriksaan"
+        badge={<StatusBadge status={e.status} size="sm" />}
+        sub={`${e.id} · dianalisis dengan model ${e.model}`}
+        actions={
+          <>
+            <Button variant="outline" className="h-12 gap-2" onClick={() => window.print()}>
+              <Fi name="print" size={16} /> Cetak
+            </Button>
+            <Button className="h-12 gap-2" onClick={() => window.print()}>
+              <Fi name="file-pdf" size={16} /> Unduh laporan PDF
+            </Button>
+          </>
+        }
+      />
+
+      <div id="print-area" className="space-y-5">
+        {/* ===== Banner kesimpulan + status ===== */}
+        <section
+          className={cx(
+            'relative overflow-hidden rounded-card p-6 shadow-card',
+            isAbn ? 'bg-[linear-gradient(120deg,#FFF7ED,#FFEDD5_55%,#FED7AA)]' : 'bg-[linear-gradient(120deg,#EFF6FF,#DBEAFE_55%,#BFDBFE)]',
+          )}
+        >
+          <div className={cx('pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full blur-2xl', isAbn ? 'bg-[#FB923C]/25' : 'bg-primary/15')} />
+          <div className="relative grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
+            <div className="flex gap-4">
+              <span
+                className={cx(
+                  'grid h-16 w-16 shrink-0 place-items-center rounded-[20px] text-white shadow-pop',
+                  isAbn ? 'bg-[linear-gradient(135deg,#F97316,#C2410C)]' : 'bg-[linear-gradient(135deg,#3B82F6,#1D4ED8)]',
+                )}
+              >
+                <Fi name={isAbn ? 'triangle-warning' : 'shield-check'} size={28} />
+              </span>
+              <div className="min-w-0">
+                <div className={cx('text-[12px] font-bold uppercase tracking-[.12em]', isAbn ? 'text-abnormal-strong' : 'text-normal-fg')}>Kesimpulan akhir</div>
+                <div className={cx('text-[34px] font-bold leading-tight tracking-title', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>{e.result}</div>
+                <p className={cx('mt-1 max-w-[640px] text-[14.5px] leading-relaxed', isAbn ? 'text-abnormal-fg/90' : 'text-normal-fg/90')}>
+                  {isAbn
+                    ? `${abn.length} dari ${rows.length} sel abnormal. Hasil dianggap abnormal karena minimal satu sel abnormal.`
+                    : 'Semua sel yang dianalisis termasuk kelompok normal.'}
+                </p>
+                {abn.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {abn.map((a) => (
+                      <span key={a.r.id} className="inline-flex items-center gap-1.5 rounded-pill bg-white/80 px-2.5 py-1 text-[12.5px] font-semibold text-abnormal-fg">
+                        <span className="h-1.5 w-1.5 rounded-full bg-abnormal-bar" />
+                        Sel {a.r.id} · {a.fin}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <MiniStat icon="microscope" label="Sel dianalisis" value={rows.length} />
+              <MiniStat icon="triangle-warning" label="Sel abnormal" value={abn.length} warn={abn.length > 0} />
+              <MiniStat icon="chart-histogram" label="Rata-rata yakin" value={`${avgConf}%`} />
+            </div>
+          </div>
+
+          {/* timeline status */}
+          <div className="relative mt-6 rounded-[20px] bg-white/75 p-4 backdrop-blur">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cx('inline-flex items-center gap-2 rounded-pill px-3 py-1.5 text-[13px] font-semibold ring-1', st.tone, st.ring)}>
+                <Fi name={st.icon} size={14} />
+                {e.status}
+              </span>
+              <span className="text-[13.5px] text-ink-2">{st.text}</span>
+            </div>
+            <ol className="relative mt-5 grid grid-cols-2 gap-y-4 md:grid-cols-4">
+              {timeline.map((t, i) => (
+                <li key={t.t} className="relative flex flex-col items-center text-center">
+                  {i < timeline.length - 1 && (
+                    <span
+                      className={cx(
+                        'absolute left-[calc(50%+24px)] right-[calc(-50%+24px)] top-[18px] hidden h-[2px] rounded md:block',
+                        timeline[i + 1].done ? 'bg-ink' : 'bg-[repeating-linear-gradient(90deg,#CBD5E1_0_6px,transparent_6px_11px)]',
+                      )}
+                    />
+                  )}
+                  <span
+                    className={cx(
+                      'relative grid h-9 w-9 place-items-center rounded-full',
+                      t.done ? 'bg-ink text-lime' : 'border-2 border-dashed border-[#CBD5E1] bg-white text-ink-4',
+                    )}
+                  >
+                    <Fi name={t.done ? t.icon : 'hourglass-end'} size={15} />
+                  </span>
+                  <span className={cx('mt-2 text-[13.5px] font-semibold', t.done ? 'text-ink' : 'text-ink-3')}>{t.t}</span>
+                  <span className="text-[12px] text-ink-3">{t.d}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {!verified && (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-[#FCD34D] bg-warn-bg/70 p-5">
+            <div className="flex items-center gap-3">
+              <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-white text-warn-fg">
+                <Fi name="exclamation" size={18} />
+              </span>
+              <div>
+                <div className="font-semibold text-ink">Hasil belum final</div>
+                <div className="text-[14px] text-warn-fg">
+                  {low.length > 0 ? `${low.length} sel di bawah batas ${threshold}% perlu dicek ulang.` : 'Setujui atau koreksi hasil model untuk menyelesaikan pemeriksaan.'}
+                </div>
+              </div>
+            </div>
+            <ButtonLink to="/dokter/pemeriksaan-baru/hasil-analisis" className="h-11 gap-2">
+              <Fi name="search-alt" size={16} /> Tinjau & verifikasi sekarang
+            </ButtonLink>
+          </div>
+        )}
+
+        <div className="grid items-stretch gap-5 xl:grid-cols-[1fr_380px]">
+          {/* ===== Gambar + lokasi sel ===== */}
+          <section className="card flex flex-col p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <IconTile icon="picture" />
+                <div>
+                  <h2 className="card-title">Gambar lapang pandang</h2>
+                  <div className="text-[13px] text-ink-3">Arahkan kursor ke baris sel untuk melihat lokasinya</div>
+                </div>
+              </div>
+              {usedFields.length > 1 && (
+                <div className="flex rounded-pill bg-surface p-1">
+                  {usedFields.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setField(f.id)}
+                      className={cx('rounded-pill px-3.5 py-1.5 text-[13px] font-semibold transition', curField.id === f.id ? 'bg-ink text-white shadow-card' : 'text-ink-2 hover:text-ink')}
+                    >
+                      {f.file}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="relative mt-4 aspect-[4/3] overflow-hidden rounded-[18px] bg-ink">
+              <img key={curField.id} src={curField.src} alt={`Lapang pandang ${curField.file}`} className="h-full w-full animate-[page-in_.3s_ease-out_both] object-cover" />
+              {rows
+                .filter((x) => x.pos.field === curField.id)
+                .map((x) => {
+                  const a = groupOf(x.fin) === 'Abnormal'
+                  const on = hover === x.r.id
+                  return (
+                    <span
+                      key={x.r.id}
+                      onMouseEnter={() => setHover(x.r.id)}
+                      onMouseLeave={() => setHover(null)}
+                      className={cx('absolute -translate-x-1/2 -translate-y-1/2 rounded-[6px] border-2 transition-all duration-200', a ? 'border-[#F97316]' : 'border-[#3B82F6]', on && 'z-10 scale-110 shadow-[0_0_0_4px_rgba(198,241,53,.75)]')}
+                      style={{ left: `${x.pos.x}%`, top: `${x.pos.y}%`, width: `${x.pos.size}%`, aspectRatio: '1' }}
+                    >
+                      <span className={cx('absolute -left-[2px] -top-6 whitespace-nowrap rounded-[6px] px-1.5 py-[1px] text-[11px] font-bold text-white', a ? 'bg-[#F97316]' : 'bg-[#3B82F6]')}>{x.r.id}</span>
+                    </span>
+                  )
+                })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-ink-3">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded-[3px] border-2 border-[#3B82F6]" /> Normal
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded-[3px] border-2 border-[#F97316]" /> Abnormal
+              </span>
+              <span className="ml-auto inline-flex items-center gap-1.5">
+                <Fi name="document" size={13} /> {usedFields.map((f) => f.file).join(', ')} · {rows.length} sel dipilih
+              </span>
+            </div>
+          </section>
+
+          {/* ===== Info pasien + pemeriksaan ===== */}
+          <div className="flex flex-col gap-5">
+            <section className="card p-6">
+              <div className="flex items-center gap-3">
+                <Avatar initials={e.patientName.split(' ').slice(0, 2).map((w) => w[0]).join('')} tone={isAbn ? 'amber' : 'blue'} size={48} />
+                <div className="min-w-0 flex-1">
+                  <Link to={`/dokter/pasien/${e.patientId}`} className="block truncate text-[17px] font-semibold text-ink hover:text-primary">
+                    {e.patientName}
+                  </Link>
+                  <div className="text-[13px] text-ink-3">{e.patientId}</div>
+                </div>
+                <PillAction to={`/dokter/pasien/${e.patientId}`} icon="user" tone="neutral">
+                  Profil
+                </PillAction>
+              </div>
+              <dl className="mt-4 grid grid-cols-2 gap-2.5">
+                <Info icon="cake-birthday" k="Usia" v={p ? `${p.age} tahun` : '—'} />
+                <Info icon="phone-call" k="No. HP" v={p?.phone ?? '—'} />
+                <Info icon="calendar" k="HPHT" v={p?.hpht || '—'} />
+                <Info icon="medicine" k="Kontrasepsi" v={p?.contraception || '—'} />
+              </dl>
+            </section>
+
+            <section className="card flex-1 p-6">
+              <div className="flex items-center gap-3">
+                <IconTile icon="document" />
+                <h2 className="card-title">Info pemeriksaan</h2>
+              </div>
+              <dl className="mt-4 divide-y divide-line text-[14px]">
+                <Row icon="hastag" k="ID pemeriksaan" v={e.id} />
+                <Row icon="calendar-clock" k="Tanggal" v={`${e.date}, ${e.time}`} />
+                <Row icon="brain" k="Versi model" v={<span className="rounded-pill bg-lime px-2 py-[1px] text-[12.5px] font-bold text-ink">{e.model}</span>} />
+                <Row icon="settings-sliders" k="Batas confidence" v={`${threshold}%`} />
+                <Row icon="picture" k="File gambar" v={`${usedFields.length} file`} />
+                <Row icon="stopwatch" k="Waktu analisis" v="± 3 detik" />
+                <Row icon="user-md" k="Diverifikasi oleh" v={verified ? e.doctor : <span className="text-ink-3">Belum diverifikasi</span>} />
+              </dl>
+            </section>
+          </div>
+        </div>
+
+        {/* ===== Hasil per sel ===== */}
+        <section className="card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <IconTile icon="list-check" />
+              <div>
+                <h2 className="card-title">Hasil per sel</h2>
+                <div className="text-[13px] text-ink-3">Tebakan model, keyakinan, dan evaluasi dokter</div>
+              </div>
+            </div>
+            <div className="flex gap-2 text-[12.5px]">
+              <span className="rounded-pill bg-normal-bg px-2.5 py-1 font-semibold text-normal-fg">{rows.length - abn.length} normal</span>
+              <span className="rounded-pill bg-abnormal-bg px-2.5 py-1 font-semibold text-abnormal-fg">{abn.length} abnormal</span>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+            {rows.map(({ r, fin, corrected: c, pos }) => {
+              const lowConf = r.confidence < threshold
+              return (
+                <div
+                  key={r.id}
+                  onMouseEnter={() => {
+                    setHover(r.id)
+                    setField(pos.field)
+                  }}
+                  onMouseLeave={() => setHover(null)}
+                  className={cx(
+                    'flex gap-3.5 rounded-[18px] border p-3.5 transition-all duration-200',
+                    hover === r.id ? '-translate-y-0.5 border-primary/40 bg-white shadow-pop' : 'border-line bg-surface/60',
+                  )}
+                >
+                  <CellThumb src={r.img} size={72} className="rounded-[14px]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-ink-3">Sel {r.id}</span>
+                      <ResultBadge result={groupOf(fin)} size="sm" />
+                    </div>
+                    <div className="mt-0.5 truncate text-[15px] font-semibold text-ink">{fin}</div>
+                    {c && <div className="truncate text-[12px] text-ink-3 line-through">{r.predicted}</div>}
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-pill bg-[#E5E7EB]">
+                        <div className={cx('h-full rounded-pill', lowConf ? 'bg-abnormal-bar' : 'bg-primary')} style={{ width: `${r.confidence}%` }} />
+                      </div>
+                      <span className={cx('text-[12.5px] font-bold', lowConf ? 'text-abnormal-strong' : 'text-ink')}>{r.confidence}%</span>
+                    </div>
+                    <div className="mt-2">
+                      {!verified ? (
+                        <EvalPill icon="hourglass-end" cls="bg-[#EEF0F4] text-ink-3">
+                          Belum dievaluasi
+                        </EvalPill>
+                      ) : c ? (
+                        <EvalPill icon="pencil" cls="bg-violet-bg text-violet-fg">
+                          Dikoreksi dokter
+                        </EvalPill>
+                      ) : (
+                        <EvalPill icon="check" cls="bg-ok-bg text-ok-fg">
+                          Disetujui
+                        </EvalPill>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="mt-5 flex gap-3 rounded-[18px] bg-surface p-4">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-white text-ink-2">
+              <Fi name="comment-alt" size={16} />
+            </span>
+            <div>
+              <div className="text-[14px] font-semibold text-ink">Catatan dokter</div>
+              <p className="mt-0.5 text-[14px] text-ink-2">
+                {corrected ? 'Sel 3 dikoreksi dari Dyskeratotic ke Metaplastic. Rujuk kolposkopi.' : verified ? 'Hasil model disetujui seluruhnya.' : 'Belum ada catatan. Pemeriksaan menunggu verifikasi dokter.'}
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  )
+}
+
+function IconTile({ icon }: { icon: string }) {
+  return (
+    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[13px] bg-primary-soft text-primary">
+      <Fi name={icon} size={17} />
+    </span>
+  )
+}
+
+function MiniStat({ icon, label, value, warn }: { icon: string; label: string; value: ReactNode; warn?: boolean }) {
+  return (
+    <div className="min-w-[108px] rounded-[18px] bg-white/80 px-3.5 py-3 backdrop-blur">
+      <Fi name={icon} size={15} className={warn ? 'text-abnormal-strong' : 'text-ink-3'} />
+      <div className={cx('mt-1.5 text-[24px] font-bold leading-none tracking-title', warn ? 'text-abnormal-strong' : 'text-ink')}>{value}</div>
+      <div className="mt-1 text-[12px] text-ink-3">{label}</div>
+    </div>
+  )
+}
+
+function Info({ icon, k, v }: { icon: string; k: string; v: ReactNode }) {
+  return (
+    <div className="rounded-[14px] bg-surface px-3 py-2.5">
+      <dt className="flex items-center gap-1.5 text-[12px] text-ink-3">
+        <Fi name={icon} size={12} />
+        {k}
+      </dt>
+      <dd className="mt-0.5 truncate text-[14px] font-semibold text-ink">{v}</dd>
+    </div>
+  )
+}
+
+function Row({ icon, k, v }: { icon: string; k: string; v: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-2.5">
+      <dt className="flex items-center gap-2 text-ink-3">
+        <Fi name={icon} size={14} />
+        {k}
+      </dt>
+      <dd className="text-right font-semibold text-ink">{v}</dd>
+    </div>
+  )
+}
+
+function EvalPill({ icon, cls, children }: { icon: string; cls: string; children: ReactNode }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 rounded-pill px-2.5 py-[3px] text-[12px] font-semibold', cls)}>
+      <Fi name={icon} size={11} />
+      {children}
+    </span>
+  )
+}

@@ -1,0 +1,320 @@
+import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Button } from '../../components/ui/Button'
+import { Card } from '../../components/ui/Card'
+import { Field, Input } from '../../components/ui/Form'
+import { Avatar, Toast } from '../../components/ui/Misc'
+import { Fi } from '../../components/ui/Icon'
+import { Badge } from '../../components/ui/Badge'
+import { useToast } from '../../lib/useToast'
+import { cx } from '../../lib/cx'
+import { useApp } from '../../context/AppContext'
+import { useAuth } from '../../context/AuthContext'
+import ThresholdPanel from '../admin/Pengaturan'
+import type { Role } from '../../types'
+
+type Tab = 'profil' | 'keamanan' | 'preferensi'
+
+function IconInput({ icon, ...p }: { icon: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div className="group relative">
+      <Fi name={icon} size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3 transition-colors group-focus-within:text-primary" />
+      <Input {...p} className={cx('pl-10', p.className)} />
+    </div>
+  )
+}
+
+function Toggle({ checked, onChange, title, desc, icon }: { checked: boolean; onChange: (b: boolean) => void; title: string; desc: string; icon: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center gap-4 rounded-[18px] border border-line bg-white p-4 text-left transition hover:border-ink-4/60"
+    >
+      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] bg-primary-soft text-primary">
+        <Fi name={icon} size={18} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold text-ink">{title}</span>
+        <span className="block text-[13px] text-ink-3">{desc}</span>
+      </span>
+      <span className={cx('relative h-7 w-12 shrink-0 rounded-pill transition-colors duration-200', checked ? 'bg-primary' : 'bg-[#CBD5E1]')}>
+        <span className={cx('absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all duration-200', checked ? 'left-6' : 'left-1')} />
+      </span>
+    </button>
+  )
+}
+
+export default function Profil({ role }: { role: Role }) {
+  const { user, signIn } = useAuth()
+  const { showHeatmapDefault, setShowHeatmapDefault, startTutorial, activeVersion, threshold } = useApp()
+  const toast = useToast()
+  const [sp, setSp] = useSearchParams()
+  const tab = (sp.get('tab') as Tab) || 'profil'
+  const setTab = (t: Tab) => setSp(t === 'profil' ? {} : { tab: t }, { replace: true })
+
+  const isAdmin = role === 'admin'
+  const [name, setName] = useState(user?.name ?? (isAdmin ? 'Andi Saputra' : 'dr. Rina Lestari'))
+  const [username, setUsername] = useState(user?.username ?? (isAdmin ? 'andi.saputra' : 'rina.lestari'))
+  const [str, setStr] = useState(user?.str ?? '3321 0987 6543 2101')
+  const [email, setEmail] = useState(isAdmin ? 'andi.saputra@papscan.id' : 'rina.lestari@papscan.id')
+  const [pw, setPw] = useState({ old: 'papscan1', n1: '', n2: '' })
+  const [pwErr, setPwErr] = useState('')
+  const strength = pw.n1.length === 0 ? 0 : pw.n1.length < 8 ? 1 : /[A-Z]/.test(pw.n1) && /\d/.test(pw.n1) ? 3 : 2
+
+  const saveProfile = (e: FormEvent) => {
+    e.preventDefault()
+    if (user) signIn({ ...user, name, username, str })
+    toast.fire('Profil tersimpan')
+  }
+  const changePw = (e: FormEvent) => {
+    e.preventDefault()
+    if (pw.n1.length < 8) return setPwErr('Password baru minimal 8 karakter.')
+    if (pw.n1 !== pw.n2) return setPwErr('Ulangi password baru belum sama.')
+    setPwErr('')
+    setPw({ old: '', n1: '', n2: '' })
+    toast.fire('Password berhasil diganti')
+  }
+
+  const tabs: { v: Tab; label: string; icon: string }[] = [
+    { v: 'profil', label: 'Profil', icon: 'user' },
+    { v: 'keamanan', label: 'Keamanan', icon: 'lock' },
+    { v: 'preferensi', label: isAdmin ? 'Pengaturan sistem' : 'Preferensi', icon: isAdmin ? 'settings-sliders' : 'settings' },
+  ]
+
+  const stats: { icon: string; label: string; value: ReactNode }[] = isAdmin
+    ? [
+        { icon: 'brain', label: 'Model aktif', value: activeVersion },
+        { icon: 'users-alt', label: 'Pengguna', value: 6 },
+        { icon: 'target', label: 'Batas keyakinan', value: `${threshold}%` },
+      ]
+    : [
+        { icon: 'microscope', label: 'Pemeriksaan bulan ini', value: 128 },
+        { icon: 'edit', label: 'Koreksi Anda', value: 9 },
+        { icon: 'target', label: 'Batas keyakinan', value: `${threshold}%` },
+      ]
+
+  return (
+    <>
+      {/* kartu identitas */}
+      <div className="relative overflow-hidden rounded-panel bg-accent p-7 text-white shadow-card">
+        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-white/10" />
+        <div className="pointer-events-none absolute -bottom-28 right-40 h-60 w-60 rounded-full bg-lime/15" />
+        <div className="relative flex flex-wrap items-center gap-5">
+          <div className="rounded-full bg-white/15 p-1.5">
+            <Avatar initials={user?.initials ?? (isAdmin ? 'AS' : 'RL')} tone={isAdmin ? 'blue' : 'lime'} size={76} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[28px] font-semibold leading-tight tracking-title">{user?.name ?? name}</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-pill bg-lime px-2.5 py-[3px] text-[12px] font-semibold text-ink">
+                <Fi name={isAdmin ? 'shield-check' : 'stethoscope'} size={12} /> {isAdmin ? 'Admin' : 'Dokter'}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-white/80">
+              <span className="inline-flex items-center gap-1.5">
+                <Fi name="at" size={13} /> {user?.username ?? username}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Fi name="calendar" size={13} /> Aktif sejak {user?.since ?? 'Jan 2025'}
+              </span>
+              {!isAdmin && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Fi name="id-badge" size={13} /> STR {user?.str ?? str}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="grid w-full grid-cols-3 gap-2.5 md:w-auto">
+            {stats.map((s) => (
+              <div key={s.label} className="rounded-[18px] bg-white/10 px-4 py-3 backdrop-blur">
+                <div className="flex items-center gap-1.5 text-[12px] text-white/75">
+                  <Fi name={s.icon} size={12} /> {s.label}
+                </div>
+                <div className="mt-1 text-[22px] font-bold leading-none text-lime">{s.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* tab */}
+      <div role="tablist" className="mt-6 inline-flex gap-1 rounded-pill bg-white p-1.5 shadow-card">
+        {tabs.map((t) => (
+          <button
+            key={t.v}
+            role="tab"
+            aria-selected={tab === t.v}
+            onClick={() => setTab(t.v)}
+            className={cx(
+              'inline-flex h-10 items-center gap-2 rounded-pill px-4 text-[14px] transition-all duration-200',
+              tab === t.v ? 'bg-ink font-semibold text-white shadow-pop' : 'text-ink-2 hover:bg-surface hover:text-ink',
+            )}
+          >
+            <Fi name={t.icon} size={14} /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div key={tab} className="mt-5 animate-rise">
+        {tab === 'profil' && (
+          <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+            <Card>
+              <form onSubmit={saveProfile}>
+                <h2 className="card-title">Data profil</h2>
+                <p className="mt-1 text-[14px] text-ink-3">Nama dan STR tampil di laporan hasil pemeriksaan.</p>
+                <div className="mt-5 grid gap-x-4 gap-y-5 md:grid-cols-2">
+                  <Field label="Nama lengkap" required htmlFor="nm">
+                    <IconInput icon="user" id="nm" value={name} onChange={(e) => setName(e.target.value)} />
+                  </Field>
+                  <Field label="Username" required htmlFor="un">
+                    <IconInput icon="at" id="un" value={username} onChange={(e) => setUsername(e.target.value)} />
+                  </Field>
+                  <Field label="Email" htmlFor="em">
+                    <IconInput icon="envelope" id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                  </Field>
+                  {isAdmin ? (
+                    <Field label="Peran" htmlFor="pr" hint="Peran admin diatur oleh admin lain">
+                      <IconInput icon="shield-check" id="pr" value="Admin" disabled className="bg-[#EEF0F4]" />
+                    </Field>
+                  ) : (
+                    <Field label="No. STR" htmlFor="str">
+                      <IconInput icon="id-badge" id="str" value={str} onChange={(e) => setStr(e.target.value)} />
+                    </Field>
+                  )}
+                </div>
+                <div className="mt-6 flex justify-end border-t border-line pt-5">
+                  <Button type="submit" className="h-12">
+                    <Fi name="disk" /> Simpan profil
+                  </Button>
+                </div>
+              </form>
+            </Card>
+            <Card className="bg-surface shadow-none">
+              <h2 className="card-title">Aktivitas terakhir</h2>
+              <ul className="mt-3 space-y-3">
+                {(isAdmin
+                  ? [
+                      ['sign-in-alt', 'Login', 'Hari ini, 14.40'],
+                      ['brain', 'Melatih ulang model v1.3', '4 Des 2026'],
+                      ['user-add', 'Menambah pengguna dr. Maya', '1 Des 2026'],
+                    ]
+                  : [
+                      ['sign-in-alt', 'Login', 'Hari ini, 14.05'],
+                      ['edit', 'Mengoreksi Sel 3 · RM-00231', '4 Des 2026'],
+                      ['badge-check', 'Memverifikasi 5 pemeriksaan', '3 Des 2026'],
+                    ]
+                ).map(([ic, t, d]) => (
+                  <li key={t} className="flex items-center gap-3">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] bg-white text-ink-2 shadow-card">
+                      <Fi name={ic} size={14} />
+                    </span>
+                    <span className="min-w-0 leading-tight">
+                      <span className="block text-[14px] font-medium text-ink">{t}</span>
+                      <span className="block text-[12px] text-ink-3">{d}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+        )}
+
+        {tab === 'keamanan' && (
+          <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+            <Card>
+              <form onSubmit={changePw}>
+                <h2 className="card-title">Ganti password</h2>
+                <p className="mt-1 text-[14px] text-ink-3">Gunakan minimal 8 karakter dengan huruf besar dan angka.</p>
+                <div className="mt-5 grid gap-x-4 gap-y-5 md:grid-cols-2">
+                  <Field label="Password lama" htmlFor="po" className="md:col-span-2">
+                    <IconInput icon="lock" id="po" type="password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+                  </Field>
+                  <Field label="Password baru" htmlFor="p1">
+                    <IconInput icon="key" id="p1" type="password" placeholder="Minimal 8 karakter" value={pw.n1} onChange={(e) => setPw({ ...pw, n1: e.target.value })} />
+                  </Field>
+                  <Field label="Ulangi password baru" htmlFor="p2">
+                    <IconInput icon="key" id="p2" type="password" value={pw.n2} onChange={(e) => setPw({ ...pw, n2: e.target.value })} />
+                  </Field>
+                </div>
+                <div className="mt-4 flex items-center gap-3">
+                  <div className="flex flex-1 gap-1.5">
+                    {[1, 2, 3].map((k) => (
+                      <span
+                        key={k}
+                        className={cx('h-1.5 flex-1 rounded-pill transition-colors', strength >= k ? (strength === 1 ? 'bg-abnormal-bar' : strength === 2 ? 'bg-warn-bar' : 'bg-[#16A34A]') : 'bg-[#E2E8F0]')}
+                      />
+                    ))}
+                  </div>
+                  <span className="w-16 text-right text-[12px] text-ink-3">{['', 'Lemah', 'Cukup', 'Kuat'][strength]}</span>
+                </div>
+                {pwErr && (
+                  <p className="mt-3 flex items-center gap-1.5 text-[13px] text-danger-fg">
+                    <Fi name="exclamation" size={13} /> {pwErr}
+                  </p>
+                )}
+                <div className="mt-6 flex justify-end border-t border-line pt-5">
+                  <Button type="submit" className="h-12">
+                    <Fi name="lock" /> Ganti password
+                  </Button>
+                </div>
+              </form>
+            </Card>
+            <Card className="bg-surface shadow-none">
+              <h2 className="card-title">Sesi aktif</h2>
+              <div className="mt-3 flex items-center gap-3 rounded-[16px] bg-white p-3 shadow-card">
+                <span className="grid h-10 w-10 place-items-center rounded-[12px] bg-ok-bg text-ok-fg">
+                  <Fi name="laptop" size={16} />
+                </span>
+                <span className="min-w-0 flex-1 leading-tight">
+                  <span className="block text-[14px] font-semibold">Perangkat ini</span>
+                  <span className="block text-[12px] text-ink-3">Browser · aktif sekarang</span>
+                </span>
+                <Badge tone="ok" size="sm">
+                  Aktif
+                </Badge>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {tab === 'preferensi' &&
+          (isAdmin ? (
+            <ThresholdPanel />
+          ) : (
+            <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+              <Card>
+                <h2 className="card-title">Preferensi tampilan</h2>
+                <p className="mt-1 text-[14px] text-ink-3">Berlaku untuk akun Anda saja.</p>
+                <div className="mt-5 space-y-3">
+                  <Toggle
+                    icon="fire-flame-curved"
+                    checked={showHeatmapDefault}
+                    onChange={(b) => {
+                      setShowHeatmapDefault(b)
+                      toast.fire(b ? 'Heatmap tampil secara bawaan' : 'Heatmap disembunyikan secara bawaan')
+                    }}
+                    title="Tampilkan heatmap secara bawaan"
+                    desc="Area sel yang paling memengaruhi keputusan model langsung terlihat di hasil analisis."
+                  />
+                </div>
+              </Card>
+              <Card className="bg-surface shadow-none">
+                <h2 className="card-title">Panduan</h2>
+                <p className="mt-1 text-[14px] text-ink-3">Ulangi tur pengenalan menu PapScan.</p>
+                <Button variant="outline-primary" className="mt-4 h-11 w-full" onClick={startTutorial}>
+                  <Fi name="interrogation" /> Buka panduan
+                </Button>
+                <p className="mt-4 text-[13px] text-ink-3">
+                  Batas keyakinan model ({threshold}%) diatur oleh admin untuk semua dokter.
+                </p>
+              </Card>
+            </div>
+          ))}
+      </div>
+      <Toast show={toast.show}>{toast.msg}</Toast>
+    </>
+  )
+}

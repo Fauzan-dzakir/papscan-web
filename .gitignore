@@ -1,0 +1,25 @@
+# dependensi & hasil build
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# environment / rahasia
+.env
+.env.*
+!.env.example
+
+# log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# editor & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.swp

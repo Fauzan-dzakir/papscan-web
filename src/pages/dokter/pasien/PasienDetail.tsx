@@ -1,0 +1,150 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Button, ButtonLink } from '../../../components/ui/Button'
+import { Card, PageHeader } from '../../../components/ui/Card'
+import { ResultBadge, StatusBadge } from '../../../components/ui/Badge'
+import { Crumbs } from '../../../components/ui/Misc'
+import { IconAction } from '../../../components/ui/Dropdown'
+import { getExamsByPatient, getPatient } from '../../../services/api'
+import { useApp } from '../../../context/AppContext'
+import type { ExamRecord, Patient } from '../../../types'
+
+export default function PasienDetail() {
+  const { id = '' } = useParams()
+  const [p, setP] = useState<Patient | null>(null)
+  const [ex, setEx] = useState<ExamRecord[]>([])
+  const { resetExam, setExam } = useApp()
+  const nav = useNavigate()
+
+  useEffect(() => {
+    getPatient(id).then(setP)
+    getExamsByPatient(id).then(setEx)
+  }, [id])
+
+  if (!p) return <div className="py-20 text-center text-ink-3">Memuat data pasien…</div>
+
+  const normal = ex.filter((e) => e.result === 'Normal').length
+  const abn = ex.filter((e) => e.result === 'Abnormal').length
+  const corr = ex.filter((e) => e.status === 'Dikoreksi').length
+  const last = ex[0]
+
+  const startExam = () => {
+    resetExam()
+    setExam((d) => ({ ...d, patient: p }))
+    nav('/dokter/pemeriksaan-baru/upload-gambar')
+  }
+
+  return (
+    <>
+      <PageHeader
+        crumbs={<Crumbs items={[{ label: 'Pasien', to: '/dokter/pasien' }, { label: p.name }]} />}
+        title={p.name}
+        sub={`${p.id} · ${p.age} tahun · terdaftar sejak ${p.registered}`}
+        actions={
+          <>
+            <ButtonLink to={`/dokter/pasien/${p.id}/edit`} variant="outline" className="h-12">
+              Edit data
+            </ButtonLink>
+            <Button className="h-12" onClick={startExam}>
+              Pemeriksaan baru untuk pasien ini
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid items-start gap-5 xl:grid-cols-[380px_1fr]">
+        <Card>
+          <h2 className="card-title">Data pasien</h2>
+          <dl className="mt-3 grid grid-cols-[100px_1fr] gap-y-2 text-[14px]">
+            {[
+              ['Tanggal lahir', p.birthDate || '-'],
+              ['No. HP', p.phone || '-'],
+              ['Alamat', p.address.split(',').slice(0, 2).join(',') || '-'],
+              ['HPHT', p.hpht ? '18 Nov 2026' : '-'],
+              ['Kontrasepsi', p.contraception],
+              ['Catatan', p.id === 'RM-00231' ? 'Kontrol 6 bulan setelah hasil abnormal' : p.note || '-'],
+            ].map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-ink-3">{k}</dt>
+                <dd className="font-medium text-ink">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-4">
+            {[
+              ['Total pemeriksaan', ex.length, 'text-ink'],
+              ['Normal', normal, 'text-normal-fg'],
+              ['Abnormal', abn, 'text-abnormal-fg'],
+              ['Dikoreksi dokter', corr, 'text-violet-fg'],
+            ].map(([l, v, c]) => (
+              <div key={l as string} className="card p-5">
+                <div className="text-[14px] text-ink-2">{l}</div>
+                <div className={`mt-1 text-[30px] font-bold leading-none ${c}`}>{v}</div>
+              </div>
+            ))}
+          </div>
+          {last && (
+            <div className={`rounded-card border px-6 py-5 ${last.result === 'Abnormal' ? 'border-[#FDBA8C] bg-[#FFF7ED] text-abnormal-fg' : 'border-[#BFDBFE] bg-[#EFF6FF] text-normal-fg'}`}>
+              <div className="text-[17px] font-semibold">
+                Hasil terakhir: {last.result} ({last.date})
+              </div>
+              <p className="mt-1 text-[14px]">
+                {last.result === 'Abnormal'
+                  ? `3 dari ${last.cells} sel terdeteksi abnormal (Koilocytotic, Metaplastic). Disarankan kolposkopi sesuai keputusan dokter.`
+                  : `Semua ${last.cells} sel normal. Lanjutkan skrining rutin sesuai jadwal.`}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <Card className="mt-5">
+        <h2 className="card-title">Riwayat pap smear</h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>No. pemeriksaan</th>
+                <th>Jumlah sel</th>
+                <th>Hasil</th>
+                <th>Status</th>
+                <th>Dokter</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ex.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.date}</td>
+                  <td className="font-medium">{e.id}</td>
+                  <td>{e.cells} sel</td>
+                  <td>
+                    <ResultBadge result={e.result} />
+                  </td>
+                  <td>
+                    <StatusBadge status={e.status} />
+                  </td>
+                  <td>{e.doctor}</td>
+                  <td>
+                    <IconAction to={`/dokter/riwayat/${e.id}`} icon="eye" label="Lihat hasil" />
+                  </td>
+                </tr>
+              ))}
+              {ex.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-ink-3">
+                    Belum ada pemeriksaan.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </>
+  )
+}

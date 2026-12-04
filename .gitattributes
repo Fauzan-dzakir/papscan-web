@@ -1,0 +1,11 @@
+# Normalisasi akhir baris agar konsisten di Windows / Linux / macOS
+* text=auto eol=lf
+
+# File biner
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.ico binary
+*.woff binary
+*.woff2 binary

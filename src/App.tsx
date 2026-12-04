@@ -1,0 +1,74 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { AppLayout } from './components/layout/AppLayout'
+
+import Landing from './pages/public/Landing'
+import Login from './pages/public/Login'
+import DesignSystem from './pages/public/DesignSystem'
+
+import DokterDashboard from './pages/dokter/Dashboard'
+import PilihPasien from './pages/dokter/exam/PilihPasien'
+import UploadGambar from './pages/dokter/exam/UploadGambar'
+import PilihSel from './pages/dokter/exam/PilihSel'
+import ProsesAnalisis from './pages/dokter/exam/ProsesAnalisis'
+import HasilAnalisis from './pages/dokter/exam/HasilAnalisis'
+import Finalisasi from './pages/dokter/exam/Finalisasi'
+import Laporan from './pages/dokter/exam/Laporan'
+import PasienList from './pages/dokter/pasien/PasienList'
+import PasienForm from './pages/dokter/pasien/PasienForm'
+import PasienDetail from './pages/dokter/pasien/PasienDetail'
+import Riwayat from './pages/dokter/riwayat/Riwayat'
+import RiwayatDetail from './pages/dokter/riwayat/RiwayatDetail'
+import Review from './pages/dokter/Review'
+import Profil from './pages/shared/Profil'
+
+import AdminDashboard from './pages/admin/Dashboard'
+import ManajemenModel from './pages/admin/ManajemenModel'
+import LatihUlang from './pages/admin/LatihUlang'
+import HasilUji from './pages/admin/HasilUji'
+import Aktivasi from './pages/admin/Aktivasi'
+import Feedback from './pages/admin/Feedback'
+import Pengguna from './pages/admin/Pengguna'
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/design-system" element={<DesignSystem />} />
+
+      <Route path="/dokter" element={<AppLayout role="dokter" />}>
+        <Route index element={<DokterDashboard />} />
+        <Route path="pemeriksaan-baru" element={<PilihPasien />} />
+        <Route path="pemeriksaan-baru/upload-gambar" element={<UploadGambar />} />
+        <Route path="pemeriksaan-baru/pilih-sel" element={<PilihSel />} />
+        <Route path="pemeriksaan-baru/proses-analisis" element={<ProsesAnalisis />} />
+        <Route path="pemeriksaan-baru/hasil-analisis" element={<HasilAnalisis />} />
+        <Route path="pemeriksaan-baru/finalisasi" element={<Finalisasi />} />
+        <Route path="pemeriksaan-baru/laporan" element={<Laporan />} />
+        <Route path="pasien" element={<PasienList />} />
+        <Route path="pasien/tambah" element={<PasienForm />} />
+        <Route path="pasien/:id" element={<PasienDetail />} />
+        <Route path="pasien/:id/edit" element={<PasienForm />} />
+        <Route path="riwayat" element={<Riwayat />} />
+        <Route path="riwayat/:id" element={<RiwayatDetail />} />
+        <Route path="review" element={<Review />} />
+        <Route path="profil" element={<Profil role="dokter" />} />
+        <Route path="pengaturan" element={<Navigate to="/dokter/profil?tab=preferensi" replace />} />
+      </Route>
+
+      <Route path="/admin" element={<AppLayout role="admin" />}>
+        <Route index element={<AdminDashboard />} />
+        <Route path="model" element={<ManajemenModel />} />
+        <Route path="model/latih-ulang" element={<LatihUlang />} />
+        <Route path="model/hasil-uji" element={<HasilUji />} />
+        <Route path="model/aktivasi" element={<Aktivasi />} />
+        <Route path="feedback" element={<Feedback />} />
+        <Route path="pengguna" element={<Pengguna />} />
+        <Route path="profil" element={<Profil role="admin" />} />
+        <Route path="pengaturan" element={<Navigate to="/admin/profil?tab=preferensi" replace />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
