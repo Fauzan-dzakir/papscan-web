@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+
+# data pasien & gambar pemeriksaan: JANGAN masuk git
+data/
+
+# bobot model besar: simpan di Drive / server, bukan git
+models/*
+!models/README.md

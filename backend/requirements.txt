@@ -1,0 +1,22 @@
+# Backend PapScan. Pasang dengan:  pip install -r requirements.txt
+# PyTorch versi CPU (lebih kecil, cukup untuk inferensi) — jalankan SEBELUM perintah di atas bila di Linux:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# Di Windows, torch dari PyPI sudah versi CPU.
+
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pydantic>=2.7
+python-multipart>=0.0.9
+
+pillow>=10.0
+numpy>=1.26
+scipy>=1.11
+scikit-image>=0.26          # detektor sel memakai remove_small_objects(max_size=...) dari versi 0.26
+
+torch>=2.2
+torchvision>=0.17
+
+# Hanya untuk bundle S3 (fitur CNN + SVM/LogReg). Versinya HARUS sama dengan scikit-learn di Colab
+# saat pipeline .joblib dibuat (cek: import sklearn; sklearn.__version__), kalau tidak bisa gagal dimuat.
+scikit-learn>=1.3
