@@ -7,7 +7,11 @@ models/
   v1.0/
     bundle.json             info model, kelas, ambang skrining, metrik TEST
     S2_effnet_b0_final.pt   bobot dari notebook 03 (bisa lebih dari satu untuk S4_ensemble)
+    check.json              sel TEST + probabilitas notebook, untuk tools/check_bundle.py
 ```
+
+Setelah memasang versi baru, jalankan `python tools/check_bundle.py models/v1.0` dari folder backend.
+Hasilnya harus **COCOK**, artinya model di web memberi probabilitas yang sama dengan notebook.
 
 - Saat server menyala, versi baru otomatis terdaftar sebagai **Kandidat**. Bila belum ada model aktif,
   versi terbaru langsung diaktifkan.

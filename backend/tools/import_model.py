@@ -13,17 +13,25 @@ Yang dibaca dari --src (struktur folder notebook):
     models/S2_<backbone>_final.pt              bobot CNN final (notebook 03)
     models/S3_<backbone>_<clf>.joblib          pipeline S3 (hanya bila model S3 dipilih)
     preds/test_<model>.csv                     prediksi TEST (dipakai menghitung akurasi bundle)
-    metadata.csv                               jumlah sel dataset (untuk keterangan "data")
+    metadata.csv                               jumlah sel dataset (untuk keterangan "data") + kolom idx
+    cache_224.npy                              gambar 224x224 notebook 01 (untuk sampel pengecekan)
   VERSI 3 memakai subfolder v3_tanpa_metaplastic/ untuk models/ dan preds/ (sama seperti notebook).
 
-Hasil: <out>/<version>/ berisi bundle.json + file bobot. Dengan --zip juga dibuat <out>/<version>.zip
-untuk diunggah lewat halaman Manajemen Model (hanya .pt + .json; bundle S3 harus disalin manual).
+Hasil: <out>/<version>/ berisi bundle.json + file bobot + check.json. Dengan --zip juga dibuat
+<out>/<version>.zip untuk diunggah lewat halaman Manajemen Model (hanya .pt + .json; bundle S3 harus
+disalin manual).
+
+check.json berisi beberapa sel TEST per kelas (gambar persis seperti input model di notebook) beserta
+probabilitas notebook. Di server, `python tools/check_bundle.py models/<version>` menjalankan model web pada
+sel-sel itu dan memastikan hasilnya sama dengan notebook.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import hashlib
+import io
 import json
 import shutil
 import sys
@@ -153,6 +161,47 @@ def check_weights(folder: Path, weights: dict[str, str], n_classes: int) -> None
         print(f"  bobot {wf}: cocok dengan arsitektur {bb} ({n_classes} kelas)")
 
 
+def check_samples(src: Path, ids: list[str], y: np.ndarray, p: np.ndarray, per_class: int) -> dict | None:
+    """Sel TEST untuk tools/check_bundle.py: gambar dari cache_224.npy (persis input model di notebook 03/04)
+    + probabilitas notebook. Dipilih acak tetapi tetap (seed 0), `per_class` sel per kelas."""
+    if per_class <= 0:
+        return None
+    f_cache, f_meta = src / "cache_224.npy", src / "metadata.csv"
+    if not (f_cache.is_file() and f_meta.is_file()):
+        print("  (cache_224.npy / metadata.csv tidak ada di --src: sampel pengecekan dilewati)")
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
+        print("  (Pillow tidak terpasang: sampel pengecekan dilewati)")
+        return None
+    with f_meta.open(newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    # kolom idx = nomor baris di cache_224.npy (notebook 01); tanpa kolom itu dipakai urutan baris metadata
+    row_of = {r["id"]: int(float(r["idx"])) if r.get("idx") else i for i, r in enumerate(rows)}
+    try:
+        cache = np.load(f_cache, mmap_mode="r")
+    except (OSError, ValueError):                    # sebagian sistem file (mis. mount Drive) menolak mmap
+        cache = np.load(f_cache)
+    if cache.ndim != 4 or cache.shape[1:] != (224, 224, 3):
+        print(f"  (cache_224.npy berbentuk {cache.shape}, bukan (N, 224, 224, 3): sampel pengecekan dilewati)")
+        return None
+    rng = np.random.default_rng(0)
+    samples = []
+    for c in np.unique(y):
+        pool = [int(i) for i in np.flatnonzero(y == c) if row_of.get(ids[i], len(cache)) < len(cache)]
+        picked = sorted(rng.choice(pool, size=min(per_class, len(pool)), replace=False)) if pool else []
+        for i in picked:
+            buf = io.BytesIO()
+            Image.fromarray(np.ascontiguousarray(cache[row_of[ids[i]]])).save(buf, format="PNG")
+            samples.append({"id": ids[i], "label": int(y[i]), "probs": [float(v) for v in p[i]],
+                            "png": base64.b64encode(buf.getvalue()).decode("ascii")})
+    if not samples:
+        print("  (id prediksi TEST tidak ditemukan di metadata.csv: sampel pengecekan dilewati)")
+        return None
+    return {"format": 1, "input": "cache_224.npy notebook 01", "samples": samples}
+
+
 def count_dataset(src: Path, versi: int) -> int | None:
     f = src / "metadata.csv"
     if not f.is_file():
@@ -175,6 +224,7 @@ def main() -> None:
     ap.add_argument("--job", default="", help="ID job latih ulang dari web (train-...), bila bundle ini hasil latih ulang")
     ap.add_argument("--zip", action="store_true", help="buat juga <version>.zip untuk diunggah lewat web")
     ap.add_argument("--force", action="store_true", help="timpa folder versi yang sudah ada")
+    ap.add_argument("--cek", type=int, default=10, help="jumlah sel TEST per kelas untuk check.json (0 = tanpa)")
     a = ap.parse_args()
 
     if not all(ch.isalnum() or ch in "._-" for ch in a.version):
@@ -235,6 +285,12 @@ def main() -> None:
     if thr is not None:
         b = met["binary"]
         print(f"  ambang skrining {thr:.3f}: sensitivity {b['sensitivity']}%, specificity {b['specificity']}%")
+    chk = check_samples(src, ids, y, p, a.cek)
+    if chk:
+        chk.update(model=model, classes=classes, versi=a.versi, source=f_test.name)
+        (out / "check.json").write_text(json.dumps(chk), encoding="utf-8")
+        print(f"  sampel pengecekan: {len(chk['samples'])} sel TEST -> check.json "
+              f"(di server: python tools/check_bundle.py models/{a.version})")
     check_weights(out, weights, len(classes))
     print(f"  disimpan di {out}")
 

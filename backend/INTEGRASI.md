@@ -1,7 +1,7 @@
 # Rencana integrasi model ke web PapScan
 
 Dokumen ini menjelaskan cara menyambungkan **model dari notebook Colab** dan **frontend React** ke backend
-di folder ini. Backend sudah jadi dan sudah dites (41 tes otomatis + uji server sungguhan). Frontend
+di folder ini. Backend sudah jadi dan sudah dites (45 tes otomatis + uji server sungguhan). Frontend
 belum diubah sama sekali: semua perubahan frontend di bawah masih berupa rencana.
 
 ## Gambaran besar
@@ -39,8 +39,10 @@ Backend tidak bisa menganalisis tanpa bobot hasil training. Di komputer ini dan 
 tersambung belum ditemukan file `S2_*_final.pt`, jadi langkah ini harus dijalankan setelah notebook selesai.
 
 1. Di Colab, jalankan notebook **01 → 03 → 04 dengan `VERSI = 2`** (metaplastic dihitung abnormal, sama dengan
-   `groupOf()` di frontend dan `PAPSCAN_VERSI` bawaan backend). Notebook 04 menulis
-   `hasil_v2/tables/pilihan_model.json` (MODEL_FINAL, BEST_S2, AMBANG).
+   `groupOf()` di frontend dan `PAPSCAN_VERSI` bawaan backend). **Nilai bawaan di notebook 02–06 masih
+   `VERSI = 1`**: ubah di sel konfigurasi paling atas (bagian "VERSI PERLAKUAN METAPLASTIC") pada notebook 03
+   dan 04 sebelum menjalankannya. Notebook 04 menulis `hasil_v2/tables/pilihan_model.json`
+   (MODEL_FINAL, BEST_S2, AMBANG).
 2. Unggah `backend/tools/import_model.py` ke Drive, misalnya `MyDrive/PapSmear_ML/tools/`, lalu di sel Colab:
 
    ```python
@@ -52,11 +54,20 @@ tersambung belum ditemukan file `S2_*_final.pt`, jadi langkah ini harus dijalank
    Alat ini memilih `MODEL_FINAL` (bila S1, otomatis diganti `BEST_S2` karena S1 butuh kontur buatan ahli),
    menyalin bobot yang dibutuhkan, menghitung ulang akurasi/confusion matrix dari `preds/test_<model>.csv`,
    mengambil ambang skrining `AMBANG[model]`, lalu mengecek bobot bisa dimuat ke arsitektur yang sama.
-   Pakai `--model S2_effnet_b0` bila ingin model paling ringan.
-3. Unduh `bundles/v1.0.zip`, ekstrak ke `backend/models/` sehingga ada `backend/models/v1.0/bundle.json`,
-   lalu nyalakan ulang server. Versi pertama otomatis aktif. (Setelah halaman admin tersambung, cukup unggah
-   zip-nya di Manajemen Model.)
-4. Cek: `http://localhost:8000/api/health` harus `{"modelLoaded": true, "demo": false}`.
+   Pakai `--model S2_effnet_b0` bila ingin model paling ringan. Alat ini juga menyisipkan `check.json`:
+   10 sel TEST per kelas dari `cache_224.npy` (hasil notebook 01) beserta probabilitas notebook.
+3. Unduh `bundles/v1.0.zip`, ekstrak ke `backend/models/` sehingga ada `backend/models/v1.0/bundle.json`.
+4. Pastikan model di web sama dengan model di notebook. Dari folder `backend`:
+
+   ```powershell
+   python tools/check_bundle.py models/v1.0
+   ```
+
+   Hasilnya harus **COCOK**. Selisih probabilitas kecil (biasanya < 0,01) wajar karena notebook memakai
+   float16 di GPU. Bila **TIDAK COCOK**, jangan dipakai: cek VERSI notebook dan buat ulang bundle-nya.
+5. Nyalakan ulang server. Versi pertama otomatis aktif. (Setelah halaman admin tersambung, cukup unggah
+   zip-nya di Manajemen Model, lalu jalankan langkah 4 pada folder `backend/models/v1.0`.)
+   Cek: `http://localhost:8000/api/health` harus `{"modelLoaded": true, "demo": false}`.
 
 Catatan:
 - `--versi` harus sama dengan `PAPSCAN_VERSI`. Bila berbeda, backend tetap jalan tetapi mematikan ambang
@@ -304,7 +315,8 @@ epoch simulasi sebaiknya diganti daftar langkah berikut beserta status job (`GET
    ```
 5. Jalankan ulang 03 dan 04, lalu buat bundle dengan nomor job dari web:
    `import_model.py --src … --versi 2 --version v1.1 --job train-20261205-101500 --zip`.
-6. Unggah zip di Manajemen Model → `GET /api/admin/models/v1.1/test` untuk halaman Hasil Uji →
+6. Unggah zip di Manajemen Model, cek dengan `python tools/check_bundle.py models/v1.1` (harus COCOK)
+   → `GET /api/admin/models/v1.1/test` untuk halaman Hasil Uji →
    aktifkan (`POST …/activate`) bila akurasinya lebih tinggi, atau tolak (`POST …/reject`; koreksinya kembali
    ke antrean). Versi lama tetap tersimpan dan bisa dipulihkan dengan `{"rollback": true}`.
 

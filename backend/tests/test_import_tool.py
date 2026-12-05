@@ -11,11 +11,14 @@ from pathlib import Path
 
 import numpy as np
 
+from PIL import Image
+
 from app.ml.predictor import TorchPredictor
 
-from .conftest import CLASSES5, random_weights
+from .conftest import CLASSES5, random_weights, write_bundle
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "import_model.py"
+CHECK = Path(__file__).resolve().parents[1] / "tools" / "check_bundle.py"
 
 
 def fake_workdir(root: Path, versi: int = 2) -> tuple[Path, np.ndarray, np.ndarray]:
@@ -97,3 +100,62 @@ def test_import_versi_salah_memberi_pesan_jelas(tmp_path):
     src, _, _ = fake_workdir(tmp_path / "W")
     r = run_tool("--src", str(src), "--versi", "1", "--version", "v1", "--out", str(tmp_path / "m"))
     assert r.returncode == 1 and "hasil_v1" in r.stderr
+
+
+def test_sampel_cek_dan_check_bundle(tmp_path):
+    """import_model menyisipkan sel TEST dari cache_224.npy + probabilitas notebook ke check.json;
+    check_bundle menjalankan model web pada sel itu: cocok bila sama, gagal bila probabilitasnya lain."""
+    src = tmp_path / "W"
+    (src / "models").mkdir(parents=True)
+    (src / "preds").mkdir()
+    (src / "hasil_v2" / "tables").mkdir(parents=True)
+    shutil.copy(random_weights("resnet50", 5), src / "models" / "S2_resnet50_final.pt")
+    rng = np.random.default_rng(7)
+    n = 30
+    yy, xx = np.mgrid[0:224, 0:224]
+    cache = np.full((n, 224, 224, 3), 225, np.uint8)       # latar terang + "sel" berwarna, seperti crop
+    for i in range(n):
+        r = rng.integers(30, 90)
+        cache[i][(xx - 112) ** 2 + (yy - 112) ** 2 < r ** 2] = rng.integers(60, 200, 3)
+    np.save(src / "cache_224.npy", cache)
+    rows = rng.permutation(n)                              # kolom idx sengaja tidak urut: harus dipakai
+    ids = [f"sel_{i:02d}" for i in range(n)]
+    with (src / "metadata.csv").open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["id", "kelas", "idx"])
+        for i in range(n):
+            w.writerow([ids[i], CLASSES5[i % 5], rows[i]])
+    test = list(range(0, n, 2))                            # 15 sel TEST, 3 per kelas
+    ref = TorchPredictor(write_bundle(tmp_path / "ref", "ref", backbones=("resnet50",)), device="cpu")
+    probs = np.array([c.probs for c in ref.predict([Image.fromarray(cache[rows[i]]) for i in test])])
+    probs = np.clip(probs + rng.normal(0, 0.002, probs.shape), 1e-6, None)   # seperti float16 di GPU Colab
+    probs /= probs.sum(1, keepdims=True)
+    with (src / "preds" / "test_S2_resnet50.csv").open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["id", "label", "fold", *[f"p{k}" for k in range(5)]])
+        for i, p in zip(test, probs):
+            w.writerow([ids[i], i % 5, -1, *p])
+    pilihan = {"MODEL_FINAL": "S2_resnet50", "BEST_S2": "S2_resnet50", "AMBANG": {"S2_resnet50": 0.3}}
+    (src / "hasil_v2" / "tables" / "pilihan_model.json").write_text(json.dumps(pilihan))
+
+    out = tmp_path / "models"
+    r = run_tool("--src", str(src), "--versi", "2", "--version", "v1.0", "--out", str(out), "--cek", "2", "--zip")
+    assert r.returncode == 0, r.stderr
+    chk = json.loads((out / "v1.0" / "check.json").read_text(encoding="utf-8"))
+    assert len(chk["samples"]) == 10 and chk["model"] == "S2_resnet50" and chk["classes"] == CLASSES5
+    assert sorted({x["label"] for x in chk["samples"]}) == [0, 1, 2, 3, 4]
+    assert "v1.0/check.json" in zipfile.ZipFile(out / "v1.0.zip").namelist()
+
+    def check() -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CHECK), str(out / "v1.0")], capture_output=True, text=True,
+                              encoding="utf-8")
+
+    r = check()
+    assert r.returncode == 0 and "COCOK" in r.stdout, r.stdout + r.stderr
+    for x in chk["samples"]:                               # probabilitas notebook lain → harus ketahuan
+        x["probs"] = [0.96 if k == (int(np.argmax(x["probs"])) + 1) % 5 else 0.01 for k in range(5)]
+    (out / "v1.0" / "check.json").write_text(json.dumps(chk), encoding="utf-8")
+    r = check()
+    assert r.returncode == 1 and "TIDAK COCOK" in r.stdout, r.stdout + r.stderr
+    (out / "v1.0" / "check.json").unlink()
+    assert check().returncode == 2

@@ -25,6 +25,7 @@ backend/
       registry.py      daftar versi model, aktivasi, rollback
   tools/
     import_model.py    buat bundle model dari hasil notebook Colab
+    check_bundle.py    pastikan model di web memberi hasil yang sama dengan notebook
     seed.py            akun admin pertama / data contoh
   models/              bundle model (tidak masuk git)
   data/                database + gambar pemeriksaan (tidak masuk git)
@@ -53,7 +54,8 @@ Di Linux, pasang PyTorch versi CPU dulu supaya tidak mengunduh CUDA (±2 GB):
      plus 3 pasien contoh.
    - Untuk klinik: `python tools/seed.py admin --username andi.saputra --name "Andi Saputra"`
      (password diminta di terminal), lalu tambahkan dokter dari menu Pengguna.
-2. **Pasang model** dari Colab: ikuti [INTEGRASI.md → Langkah A](INTEGRASI.md#langkah-a--pasang-bobot-model-dari-colab).
+2. **Pasang model** dari Colab: ikuti [INTEGRASI.md → Langkah A](INTEGRASI.md#langkah-a--pasang-bobot-model-dari-colab),
+   lalu cek dengan `python tools/check_bundle.py models/v1.0` (harus COCOK).
    Tanpa model, analisis ditolak dengan pesan jelas (HTTP 503).
    Untuk mencoba alur sebelum bobot ada, jalankan dengan `PAPSCAN_ALLOW_DEMO=1`: hasilnya **acak** dan
    setiap sel diberi label "MODE DEMO". Jangan pakai mode ini di klinik.
@@ -74,9 +76,9 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-41 tes: preprocessing harus identik piksel demi piksel dengan notebook, Grad-CAM tiga arsitektur, deteksi sel
+45 tes: preprocessing harus identik piksel demi piksel dengan notebook, Grad-CAM tiga arsitektur, deteksi sel
 pada gambar contoh frontend, alur dokter lengkap lewat HTTP, hak akses, latih ulang sampai aktivasi versi baru,
-penolakan zip berbahaya, dan alat impor model dengan folder Colab tiruan. Tes memakai bobot acak
+penolakan zip berbahaya, dan alat impor + pengecekan model (`check_bundle.py`) dengan folder Colab tiruan. Tes memakai bobot acak
 (tidak butuh hasil training).
 
 ## Cara kerja analisis
