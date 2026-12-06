@@ -210,7 +210,7 @@ export default function PilihSel() {
         action={{ label: 'Ganti gambar', to: '/dokter/pemeriksaan-baru/upload-gambar', icon: 'picture' }}
       />
 
-      <div className="grid items-stretch gap-5 xl:grid-cols-[1fr_360px]">
+      <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">

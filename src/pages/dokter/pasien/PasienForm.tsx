@@ -69,7 +69,7 @@ export default function PasienForm() {
         title={edit ? 'Edit data pasien' : 'Tambah pasien'}
         sub={edit ? `Perbarui data ${orig?.name ?? ''} (${rm}).` : 'Isi data pasien baru sebelum pemeriksaan pap smear.'}
       />
-      <div className="grid items-start gap-5 xl:grid-cols-[1fr_354px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_354px]">
         <Card>
           <form onSubmit={submit} noValidate>
             <h2 className="card-title">Data diri</h2>

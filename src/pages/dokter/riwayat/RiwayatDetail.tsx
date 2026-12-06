@@ -123,7 +123,7 @@ export default function RiwayatDetail() {
           )}
         >
           <div className={cx('pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full blur-2xl', isAbn ? 'bg-[#FB923C]/25' : 'bg-primary/15')} />
-          <div className="relative grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
             <div className="flex gap-4">
               <span
                 className={cx(
@@ -224,7 +224,7 @@ export default function RiwayatDetail() {
           </div>
         )}
 
-        <div className="grid items-stretch gap-5 xl:grid-cols-[1fr_380px]">
+        <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
           {/* ===== Gambar + lokasi sel ===== */}
           <section className="card flex flex-col p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">

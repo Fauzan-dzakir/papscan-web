@@ -193,10 +193,10 @@ export default function Feedback() {
         <StatCard icon="exclamation" iconTone="bg-warn-bg text-warn-fg" label="Perlu perhatian" value={doubts} valueClass="text-warn-fg" hint="Ditandai meragukan" />
       </div>
 
-      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <section className="card p-5">
           {/* toolbar */}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_220px_190px]">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_220px_190px]">
             <SearchField value={q} onChange={setQ} placeholder="Cari no. RM atau catatan…" className="md:col-span-2 xl:col-span-1" />
             <Dropdown
               value={type}

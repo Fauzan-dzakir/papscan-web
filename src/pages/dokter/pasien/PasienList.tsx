@@ -68,7 +68,7 @@ export default function PasienList() {
         }
       />
       <Card className="relative z-10 p-5">
-        <div className="grid gap-3 md:grid-cols-[1fr_250px_250px]">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_250px_250px]">
           <SearchField value={q} onChange={setQ} placeholder="Cari nama atau no. rekam medis…" />
           <Dropdown
             value={res}

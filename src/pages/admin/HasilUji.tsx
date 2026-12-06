@@ -165,7 +165,7 @@ export default function HasilUji() {
           good ? 'bg-[linear-gradient(120deg,#F4FBDC,#EEF2FF_70%)]' : 'bg-[linear-gradient(120deg,#FFF7ED,#FFEDD5)]',
         )}
       >
-        <div className="grid items-center gap-6 lg:grid-cols-[1fr_auto]">
+        <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_auto]">
           <div className="flex gap-4">
             <span className={cx('grid h-14 w-14 shrink-0 place-items-center rounded-[18px] text-white shadow-pop', good ? 'bg-primary' : 'bg-abnormal-strong')}>
               <Fi name={good ? 'arrow-trend-up' : 'arrow-trend-down'} size={24} />
@@ -248,7 +248,7 @@ export default function HasilUji() {
         />
       </div>
 
-      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[440px_1fr]">
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[440px_minmax(0,1fr)]">
         <section className="card p-6">
           <h2 className="card-title">Akurasi per jenis sel</h2>
           <div className="mt-1 flex gap-4 text-[12.5px] text-ink-3">

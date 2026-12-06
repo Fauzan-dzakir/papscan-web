@@ -178,7 +178,7 @@ export default function LatihUlang() {
         </div>
       </section>
 
-      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_380px]">
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* ===== Langkah di Colab ===== */}
         <section className="card p-6">
           <h2 className="card-title">Langkah latih ulang di Colab</h2>

@@ -51,7 +51,7 @@ export default function Finalisasi() {
       <PageHeader title="Ringkasan & verifikasi akhir" sub={`${p.name} · ${p.id} · ${draft.date}`} />
       <Stepper current={3} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[1fr_400px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
         <Card className="p-6">
           <SummaryBanner compact results={results} evals={evals} threshold={threshold} />
           <div className="mt-4 overflow-x-auto">
