@@ -26,6 +26,8 @@ DEMO_PASSWORD = "papscan1"
 DEMO_USERS = [   # sama dengan akun contoh di frontend (Login.tsx)
     ("dr. Rina Lestari", "rina.lestari", "dokter", "3321 0987 6543 2101"),
     ("dr. Bayu Wicaksono", "bayu.w", "dokter", None),
+    ("Sari Wulandari", "sari.w", "analis", None),          # analis lab: menyiapkan pemeriksaan
+    ("dr. Hadi Pranoto", "hadi.p", "kepala", None),        # kepala klinik: hanya membaca
     ("Andi Saputra", "andi.saputra", "admin", None),
 ]
 DEMO_PATIENTS = [

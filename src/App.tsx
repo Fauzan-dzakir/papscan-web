@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
-import { AppLayout } from './components/layout/AppLayout'
+import { AppLayout, RoleGate } from './components/layout/AppLayout'
+import { can } from './lib/roles'
 
 import Landing from './pages/public/Landing'
 import Login from './pages/public/Login'
@@ -37,27 +38,32 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/design-system" element={<DesignSystem />} />
 
-      <Route path="/dokter" element={<AppLayout role="dokter" />}>
+      {/* area klinik: dokter, analis lab, kepala klinik (hak tiap halaman dijaga RoleGate & server) */}
+      <Route path="/dokter" element={<AppLayout area="dokter" />}>
         <Route index element={<DokterDashboard />} />
-        <Route path="pemeriksaan-baru" element={<PilihPasien />} />
-        <Route path="pemeriksaan-baru/upload-gambar" element={<ExamGate need="exam"><UploadGambar /></ExamGate>} />
-        <Route path="pemeriksaan-baru/pilih-sel" element={<ExamGate need="files"><PilihSel /></ExamGate>} />
-        <Route path="pemeriksaan-baru/proses-analisis" element={<ExamGate need="analyze"><ProsesAnalisis /></ExamGate>} />
-        <Route path="pemeriksaan-baru/hasil-analisis" element={<ExamGate need="results"><HasilAnalisis /></ExamGate>} />
-        <Route path="pemeriksaan-baru/finalisasi" element={<ExamGate need="results"><Finalisasi /></ExamGate>} />
-        <Route path="pemeriksaan-baru/laporan" element={<ExamGate need="report"><Laporan /></ExamGate>} />
+        <Route element={<RoleGate allow={can.periksa} />}>
+          <Route path="pemeriksaan-baru" element={<PilihPasien />} />
+          <Route path="pemeriksaan-baru/upload-gambar" element={<ExamGate need="exam"><UploadGambar /></ExamGate>} />
+          <Route path="pemeriksaan-baru/pilih-sel" element={<ExamGate need="files"><PilihSel /></ExamGate>} />
+          <Route path="pemeriksaan-baru/proses-analisis" element={<ExamGate need="analyze"><ProsesAnalisis /></ExamGate>} />
+          <Route path="pasien/tambah" element={<PasienForm />} />
+          <Route path="pasien/:id/edit" element={<PasienForm />} />
+        </Route>
+        <Route element={<RoleGate allow={can.verifikasi} />}>
+          <Route path="pemeriksaan-baru/hasil-analisis" element={<ExamGate need="results"><HasilAnalisis /></ExamGate>} />
+          <Route path="pemeriksaan-baru/finalisasi" element={<ExamGate need="results"><Finalisasi /></ExamGate>} />
+          <Route path="pemeriksaan-baru/laporan" element={<ExamGate need="report"><Laporan /></ExamGate>} />
+          <Route path="review" element={<Review />} />
+        </Route>
         <Route path="pasien" element={<PasienList />} />
-        <Route path="pasien/tambah" element={<PasienForm />} />
         <Route path="pasien/:id" element={<PasienDetail />} />
-        <Route path="pasien/:id/edit" element={<PasienForm />} />
         <Route path="riwayat" element={<Riwayat />} />
         <Route path="riwayat/:id" element={<RiwayatDetail />} />
-        <Route path="review" element={<Review />} />
         <Route path="profil" element={<Profil role="dokter" />} />
         <Route path="pengaturan" element={<Navigate to="/dokter/profil?tab=preferensi" replace />} />
       </Route>
 
-      <Route path="/admin" element={<AppLayout role="admin" />}>
+      <Route path="/admin" element={<AppLayout area="admin" />}>
         <Route index element={<AdminDashboard />} />
         <Route path="model" element={<ManajemenModel />} />
         <Route path="model/latih-ulang" element={<LatihUlang />} />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { useApp } from '../../context/AppContext'
@@ -7,6 +7,7 @@ import { Tutorial } from './Tutorial'
 import { Logo } from '../ui/Logo'
 import { Close, Fi, Menu } from '../ui/Icon'
 import { cx } from '../../lib/cx'
+import { areaOf, homeOf } from '../../lib/roles'
 import type { Role } from '../../types'
 
 /** Peringatan bila analisis tidak memakai model sungguhan (mode demo) atau model belum terpasang. */
@@ -51,7 +52,15 @@ function ModelBanner({ role }: { role: Role }) {
  * Tata letak aplikasi: sidebar mengambang (kartu putih radius 28) + konten.
  * Di bawah 1024 px sidebar berubah menjadi laci (drawer) dengan tombol menu.
  */
-export function AppLayout({ role }: { role: Role }) {
+/** Halaman yang hanya boleh dibuka peran tertentu (mis. `can.periksa`); peran lain dikembalikan ke halaman awalnya. */
+export function RoleGate({ allow, children }: { allow: (r: Role) => boolean; children?: ReactNode }) {
+  const { user } = useAuth()
+  if (!user || !allow(user.role)) return <Navigate to={homeOf(user?.role)} replace />
+  return <>{children ?? <Outlet />}</>
+}
+
+/** Kerangka halaman setelah login. `area` = awalan URL: dokter (dokter, analis lab, kepala klinik) atau admin. */
+export function AppLayout({ area }: { area: 'dokter' | 'admin' }) {
   const { user, ready } = useAuth()
   const current = user?.role ?? null
   const loc = useLocation()
@@ -71,9 +80,10 @@ export function AppLayout({ role }: { role: Role }) {
       </div>
     )
   if (!current) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />
-  if (current !== role) return <Navigate to={current === 'admin' ? '/admin' : '/dokter'} replace />
+  if (areaOf(current) !== area) return <Navigate to={homeOf(current)} replace />
   // akun baru / sandi direset admin: wajib ganti sandi dulu
-  if (user?.mustChangePassword && !loc.pathname.startsWith(`/${role}/profil`)) return <Navigate to={`/${role}/profil?tab=keamanan`} replace />
+  if (user?.mustChangePassword && !loc.pathname.startsWith(`/${area}/profil`)) return <Navigate to={`/${area}/profil?tab=keamanan`} replace />
+  const role = current
 
   // Halaman laporan berada di bawah "Riwayat Pemeriksaan" (sesuai desain)
   const activeOverride = loc.pathname.endsWith('/laporan') ? '/dokter/riwayat' : undefined
@@ -88,7 +98,7 @@ export function AppLayout({ role }: { role: Role }) {
       {/* Top bar tablet */}
       <header className="sticky top-0 z-30 flex items-center justify-between bg-canvas/90 px-4 py-3 backdrop-blur lg:hidden">
         <div className="flex h-12 w-full items-center justify-between rounded-pill bg-white px-4 shadow-card">
-          <Logo to={role === 'admin' ? '/admin' : '/dokter'} height={24} />
+          <Logo to={homeOf(role)} height={24} />
           <button aria-label="Buka menu" onClick={() => setOpen(true)} className="grid h-9 w-9 place-items-center rounded-full hover:bg-surface">
             <Menu size={20} />
           </button>

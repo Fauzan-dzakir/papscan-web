@@ -7,6 +7,7 @@ import { Logo } from '../ui/Logo'
 import { Avatar } from '../ui/Misc'
 import { Fi } from '../ui/Icon'
 import { ConfirmDialog } from '../ui/Overlay'
+import { ROLE_META, areaOf, can, homeOf } from '../../lib/roles'
 import type { Role } from '../../types'
 
 interface NavItem {
@@ -28,13 +29,15 @@ export function useNav(role: Role): NavItem[] {
       { to: '/admin/feedback', label: 'Feedback Dokter', icon: 'comment-medical', badge: feedbackCount ? Math.min(feedbackCount, 999) : undefined, badgeTone: 'blue' },
       { to: '/admin/pengguna', label: 'Pengguna', icon: 'users-alt' },
     ]
-  return [
+  // menu klinik menyesuaikan peran: analis lab tanpa Review, kepala klinik hanya membaca
+  const items: (NavItem | false)[] = [
     { to: '/dokter', label: 'Dashboard', icon: 'apps', end: true, tour: 'nav-dashboard' },
-    { to: '/dokter/pemeriksaan-baru', label: 'Pemeriksaan Baru', icon: 'microscope', tour: 'nav-periksa' },
+    can.periksa(role) && { to: '/dokter/pemeriksaan-baru', label: 'Pemeriksaan Baru', icon: 'microscope', tour: 'nav-periksa' },
     { to: '/dokter/pasien', label: 'Pasien', icon: 'users', tour: 'nav-pasien' },
     { to: '/dokter/riwayat', label: 'Riwayat Pemeriksaan', icon: 'time-past', tour: 'nav-riwayat' },
-    { to: '/dokter/review', label: 'Review & Evaluasi', icon: 'list-check', badge: reviewCount || undefined, badgeTone: 'amber', tour: 'nav-review' },
+    can.verifikasi(role) && { to: '/dokter/review', label: 'Review & Evaluasi', icon: 'list-check', badge: reviewCount || undefined, badgeTone: 'amber', tour: 'nav-review' },
   ]
+  return items.filter((it): it is NavItem => !!it)
 }
 
 function isActive(pathname: string, it: NavItem) {
@@ -51,7 +54,7 @@ export function SidebarContent({ role, onNavigate, activeOverride }: { role: Rol
   const [askOut, setAskOut] = useState(false)
 
   const activeTo = activeOverride ?? nav.find((it) => isActive(pathname, it))?.to
-  const profilTo = `/${role}/profil`
+  const profilTo = `/${areaOf(role)}/profil`
   const profilActive = pathname.startsWith(profilTo)
 
   // Indikator hitam yang bergeser mengikuti menu aktif
@@ -65,9 +68,9 @@ export function SidebarContent({ role, onNavigate, activeOverride }: { role: Rol
   return (
     <div className="flex h-full flex-col">
       <div className="px-2.5 pt-1.5">
-        <Logo to={role === 'admin' ? '/admin' : '/dokter'} height={30} />
+        <Logo to={homeOf(role)} height={30} />
       </div>
-      <div className="mt-6 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-3">{role === 'admin' ? 'Menu admin' : 'Menu dokter'}</div>
+      <div className="mt-6 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-3">{`Menu ${ROLE_META[role].label}`}</div>
 
       <nav ref={listRef} className="relative mt-2 flex flex-col gap-1" data-tour="sidebar">
         {/* pill aktif */}
@@ -154,7 +157,7 @@ export function SidebarContent({ role, onNavigate, activeOverride }: { role: Rol
             title="Profil & pengaturan"
             className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-[14px] p-1 text-left"
           >
-            <Avatar initials={user?.initials ?? (role === 'admin' ? 'AS' : 'RL')} tone={role === 'admin' ? 'blue' : 'green'} size={34} />
+            <Avatar initials={user?.initials ?? ''} tone={role === 'admin' ? 'blue' : 'green'} size={34} />
             <span className="min-w-0 leading-tight">
               <span className={cx('block truncate text-[14px] font-semibold', profilActive ? 'text-white' : 'text-ink')}>{user?.name ?? '-'}</span>
               <span className={cx('flex items-center gap-1 whitespace-nowrap text-[12px]', profilActive ? 'text-white/70' : 'text-ink-3 group-hover:text-primary')}>

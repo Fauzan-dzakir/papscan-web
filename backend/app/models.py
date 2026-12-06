@@ -28,7 +28,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     username: Mapped[str] = mapped_column(String(60), unique=True, index=True)
-    role: Mapped[str] = mapped_column(String(10))                 # dokter | admin
+    role: Mapped[str] = mapped_column(String(10))                 # dokter | analis | kepala | admin
     password_hash: Mapped[str] = mapped_column(String(255))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # akun baru / password direset admin

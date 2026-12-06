@@ -34,21 +34,29 @@ Perintah lain:
 ## Akun & peran
 
 Akun dibuat di backend: `python tools/seed.py demo` (akun contoh untuk pengembangan, password `papscan1`) atau
-`python tools/seed.py admin --username … --name "…"` (admin pertama untuk dipakai sungguhan; akun dokter lalu
+`python tools/seed.py admin --username … --name "…"` (admin pertama untuk dipakai sungguhan; akun lain lalu
 dibuat admin dari menu Pengguna).
 
-- **Dokter**: `rina.lestari`, `bayu.w` · **Admin**: `andi.saputra` (akun contoh)
-- Saat `npm run dev`, kolom login terisi otomatis dengan akun contoh.
+Login cukup username + kata sandi; menu yang terbuka mengikuti peran akun:
+
+| Peran | Bisa | Akun contoh |
+| --- | --- | --- |
+| Dokter | semua alur klinis: pasien, pemeriksaan, verifikasi sel (setuju/koreksi), finalisasi, laporan, Review | `rina.lestari`, `bayu.w` |
+| Analis lab | daftarkan pasien, buat pemeriksaan, upload, pilih sel, jalankan analisis; verifikasi tetap oleh dokter | `sari.w` |
+| Kepala klinik | hanya membaca: dashboard, pasien, riwayat, laporan | `hadi.p` |
+| Admin | pengguna, model (tinjau koreksi, latih ulang, aktivasi), batas confidence; tanpa akses data pasien | `andi.saputra` |
+
+Saat `npm run dev`, halaman login menampilkan tombol untuk mengisi akun contoh tiap peran.
 
 Sesi disimpan server dalam cookie HttpOnly (bukan `localStorage`). Setiap peran hanya bisa membuka halaman dan API
-miliknya; akun baru atau yang sandinya direset admin wajib mengganti sandi saat login pertama.
+miliknya (dijaga di server); akun baru atau yang sandinya direset admin wajib mengganti sandi saat login pertama.
 
 ## Peta halaman
 
 **Publik**
 - `/` landing page · `/login` · `/design-system` (token warna, tipografi, komponen)
 
-**Dokter**
+**Klinik** (dokter, analis lab, kepala klinik; menu menyesuaikan peran)
 - `/dokter` dashboard
 - Alur pemeriksaan: `/dokter/pemeriksaan-baru` → `/upload-gambar` → `/pilih-sel` → `/proses-analisis` → `/hasil-analisis` → `/finalisasi` → `/laporan`
 - Pasien: `/dokter/pasien`, `/dokter/pasien/tambah`, `/dokter/pasien/:id`, `/dokter/pasien/:id/edit`

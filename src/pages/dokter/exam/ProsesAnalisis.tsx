@@ -11,6 +11,8 @@ import { groupOf } from '../../../lib/cells'
 import { dateTimeLabel } from '../../../lib/date'
 import { modelLabel } from '../../../lib/model'
 import { useApp } from '../../../context/AppContext'
+import { useAuth } from '../../../context/AuthContext'
+import { can } from '../../../lib/roles'
 import { analyzeCells } from '../../../services/api'
 import { errMsg } from '../../../services/http'
 import type { AnalyzeResponse, CellResult } from '../../../types'
@@ -28,6 +30,8 @@ export default function ProsesAnalisis() {
   const [attempt, setAttempt] = useState(0)
   const req = useRef<Promise<AnalyzeResponse> | null>(null)
   const timer = useRef<number>()
+  // dokter lanjut memverifikasi; analis lab melihat ringkasan di riwayat (verifikasi oleh dokter)
+  const next = can.verifikasi(useAuth().user?.role) ? EXAM_PATH.results : `/dokter/riwayat/${draft.examId}`
   const total = cells.length
   const fieldsUsed = new Set(cells.map((c) => c.field)).size
   // animasi per sel dipercepat supaya total ± 2,5 detik setelah hasil server masuk
@@ -69,12 +73,12 @@ export default function ProsesAnalisis() {
   useEffect(() => {
     if (!results.length) return
     if (done >= total) {
-      timer.current = window.setTimeout(() => nav(EXAM_PATH.results), 1400)
+      timer.current = window.setTimeout(() => nav(next), 1400)
       return () => window.clearTimeout(timer.current)
     }
     timer.current = window.setTimeout(() => setDone((d) => d + 1), STEP_MS)
     return () => window.clearTimeout(timer.current)
-  }, [done, results, total, nav, STEP_MS])
+  }, [done, results, total, nav, next, STEP_MS])
 
   const fieldOf = (id: string) => draft.files.find((f) => f.id === id)
   const pct = total ? Math.round((done / total) * 100) : 0
@@ -199,7 +203,7 @@ export default function ProsesAnalisis() {
                   ? 'Menyusun hasil. Halaman berpindah ke hasil secara otomatis.'
                   : 'Server sedang memotong sel dan menjalankan model. Halaman berpindah ke hasil secara otomatis.'}
           </p>
-          <Button className="mt-4 h-12 w-full" disabled={!results.length} onClick={() => nav(EXAM_PATH.results)}>
+          <Button className="mt-4 h-12 w-full" disabled={!results.length} onClick={() => nav(next)}>
             Lihat hasil
           </Button>
         </Card>

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import labels as L
 from ..db import get_db
 from ..models import Cell, Correction, Exam, User
-from ..security import require_dokter
+from ..security import require_dokter, require_klinik
 from ..services import (FINAL_STATUSES, OPEN_STATUSES, cell_out, exam_result, get_threshold, min_confidence,
                         needs_review, second_guess)
 from ..storage import file_url
@@ -44,7 +44,7 @@ def correction_status(c: Correction) -> str:
 
 
 @router.get("/dashboard")
-def doctor_dashboard(db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def doctor_dashboard(db: Session = Depends(get_db), user: User = Depends(require_klinik)):
     now = L.now_local()
     start = month_start_utc(now.year, now.month)
     prev = month_start_utc(now.year - (now.month == 1), 12 if now.month == 1 else now.month - 1)
@@ -116,7 +116,7 @@ def review_queues(db: Session = Depends(get_db), _: User = Depends(require_dokte
 
 
 @router.get("/cells/recent")
-def recent_cells(limit: int = 12, db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def recent_cells(limit: int = 12, db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     """Sel terbaru dari pemeriksaan final (contoh galeri). Opsional untuk halaman dashboard."""
     threshold = get_threshold(db)
     cells = (db.query(Cell).join(Exam).filter(Exam.status.in_(FINAL_STATUSES))

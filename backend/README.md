@@ -1,6 +1,6 @@
 # PapScan — Backend
 
-Server untuk web PapScan: login dokter/admin, data pasien, upload gambar lapang pandang, usulan kotak sel,
+Server untuk web PapScan: login per peran (dokter, analis lab, kepala klinik, admin), data pasien, upload gambar lapang pandang, usulan kotak sel,
 analisis sel dengan model CNN dari notebook Colab (+ heatmap Grad-CAM), evaluasi dokter, laporan,
 dan fitur admin (pengguna, tinjauan koreksi, latih ulang, versi model).
 
@@ -50,7 +50,8 @@ Di Linux, pasang PyTorch versi CPU dulu supaya tidak mengunduh CUDA (±2 GB):
 
 1. **Buat akun.**
    - Untuk mencoba di komputer sendiri: `python tools/seed.py demo`
-     → dokter `rina.lestari`, admin `andi.saputra`, password `papscan1` (sama dengan isian contoh di halaman Login),
+     → dokter `rina.lestari` & `bayu.w`, analis lab `sari.w`, kepala klinik `hadi.p`, admin `andi.saputra`,
+     password `papscan1` (bisa dipilih cepat di halaman Login saat `npm run dev`),
      plus 3 pasien contoh.
    - Untuk klinik: `python tools/seed.py admin --username andi.saputra --name "Andi Saputra"`
      (password diminta di terminal), lalu tambahkan dokter dari menu Pengguna.
@@ -104,8 +105,13 @@ Pengelompokan normal/abnormal mengikuti `PAPSCAN_VERSI` (bawaan 2 = metaplastic 
 - Kata sandi disimpan sebagai hash PBKDF2-SHA256; login terkunci 5 menit setelah 5 kali salah.
 - Sesi memakai cookie HttpOnly + SameSite=Lax (tidak bisa dibaca JavaScript), ditambah cek asal halaman untuk
   permintaan yang mengubah data. Ganti kata sandi atau menonaktifkan akun langsung mengakhiri sesi lain.
-- Hak akses per peran: admin tidak bisa membuka data pasien maupun gambar lapang pandang; hanya crop sel yang
-  dikoreksi (untuk meninjau koreksi) dan nomor RM.
+- Hak akses per peran:
+  - **dokter**: semua alur klinis, termasuk verifikasi sel, finalisasi, dan antrean Review;
+  - **analis lab**: mendaftarkan pasien dan menyiapkan pemeriksaan (upload, pilih sel, analisis), tanpa verifikasi;
+  - **kepala klinik**: hanya membaca (dashboard, pasien, riwayat, laporan);
+  - **admin**: pengguna, model, dan pengaturan, tanpa akses data pasien maupun gambar lapang pandang; hanya crop
+    sel yang dikoreksi (untuk meninjau koreksi) dan nomor RM.
+- Login cukup username + kata sandi; halaman yang terbuka mengikuti peran akun.
 - Semua gambar disajikan lewat endpoint yang butuh login. Respons API tidak disimpan cache browser.
 - Aksi penting (login, analisis, evaluasi, finalisasi, ubah pengguna/model/threshold) dicatat di jejak audit.
 - Semua data tetap di server klinik. Backend tidak menghubungi layanan luar.
@@ -117,20 +123,25 @@ Pengelompokan normal/abnormal mengikuti `PAPSCAN_VERSI` (bawaan 2 = metaplastic 
 | Endpoint | Peran | Fungsi |
 |---|---|---|
 | `POST /api/auth/login` · `POST /api/auth/logout` · `GET/PATCH /api/auth/me` · `POST /api/auth/password` | semua | login, profil, ganti kata sandi |
-| `GET/POST /api/patients` · `GET/PATCH /api/patients/{rm}` · `GET /api/patients/{rm}/exams` | dokter | data & riwayat pasien |
-| `POST /api/exams` · `GET /api/exams` · `GET/DELETE /api/exams/{id}` | dokter | buat (Draft), daftar, detail/laporan, hapus Draft |
-| `POST /api/exams/{id}/images` · `DELETE …/images/{imageId}` | dokter | upload + cek kualitas gambar |
-| `POST /api/exams/{id}/images/{imageId}/detect` | dokter | usulan kotak sel |
-| `POST /api/exams/{id}/analyze` | dokter | crop → model → Grad-CAM |
+| `GET /api/patients` · `GET /api/patients/{rm}` · `GET /api/patients/{rm}/exams` | klinik | data & riwayat pasien |
+| `POST /api/patients` · `PATCH /api/patients/{rm}` · `GET /api/patients/next-rm` | dokter / analis | daftarkan & ubah pasien |
+| `GET /api/exams` · `GET /api/exams/{id}` · `GET /api/exams/{id}/images` | klinik | daftar, detail/laporan |
+| `POST /api/exams` · `DELETE /api/exams/{id}` | dokter / analis | buat (Draft), hapus Draft |
+| `POST /api/exams/{id}/images` · `DELETE …/images/{imageId}` | dokter / analis | upload + cek kualitas gambar |
+| `POST /api/exams/{id}/images/{imageId}/detect` | dokter / analis | usulan kotak sel |
+| `POST /api/exams/{id}/analyze` | dokter / analis | crop → model → Grad-CAM |
 | `PUT /api/exams/{id}/cells/{n}/evaluation` | dokter | setuju / koreksi / batalkan |
 | `POST /api/exams/{id}/finalize` | dokter | kesimpulan, nomor laporan |
-| `GET /api/dashboard` · `GET /api/review` | dokter | dashboard, antrean Review & Evaluasi |
-| `GET /api/model` · `GET/PUT /api/settings` · `GET /api/health` | semua / admin | model aktif, batas keyakinan, status server |
+| `GET /api/dashboard` | klinik | dashboard klinik |
+| `GET /api/review` | dokter | antrean Review & Evaluasi |
+| `GET /api/model` · `GET/PUT /api/settings` · `GET /api/settings/impact` · `GET /api/health` | semua / admin | model aktif, batas keyakinan, perkiraan dampak, status server |
 | `/api/admin/users…` | admin | kelola pengguna |
 | `/api/admin/stats` · `/active-users` · `/corrections/by-type` · `/feedback` · `/audit` | admin | dashboard admin |
 | `/api/admin/corrections…` · `POST /api/admin/corrections/review` | admin | tinjau koreksi |
 | `POST /api/admin/retrain` · `GET /api/admin/retrain/{job}/dataset` | admin | job latih ulang + zip dataset |
 | `/api/admin/models…` (`sync`, `upload`, `{v}/test`, `{v}/activate`, `{v}/reject`) | admin | versi model |
-| `GET /api/files/exams/{id}/{fields\|cells}/{file}` | dokter / admin (sel saja) | gambar |
+| `GET /api/files/exams/{id}/{fields\|cells}/{file}` | klinik / admin (sel saja) | gambar |
+
+"Klinik" = dokter, analis lab, dan kepala klinik.
 
 Detail lengkap tiap endpoint (kolom, contoh) ada di `/api/docs` saat server berjalan.
