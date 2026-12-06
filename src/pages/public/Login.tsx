@@ -1,29 +1,36 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Logo } from '../../components/ui/Logo'
 import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Segmented } from '../../components/ui/Form'
-import { ArrowLeft } from '../../components/ui/Icon'
+import { ArrowLeft, Fi } from '../../components/ui/Icon'
 import { img } from '../../lib/images'
 import { login } from '../../services/api'
+import { errMsg } from '../../services/http'
 import { useAuth } from '../../context/AuthContext'
-import type { Role } from '../../types'
+import type { Role, User } from '../../types'
 
-const DEMO: Record<Role, string> = { dokter: 'rina.lestari', admin: 'andi.saputra' }
+/** Akun contoh dari `python tools/seed.py demo`; hanya diisi otomatis saat pengembangan (npm run dev). */
+const DEMO: Record<Role, string> | null = import.meta.env.DEV ? { dokter: 'rina.lestari', admin: 'andi.saputra' } : null
+
+const homeOf = (u: User) => (u.mustChangePassword ? `/${u.role}/profil?tab=keamanan` : u.role === 'admin' ? '/admin' : '/dokter')
 
 export default function Login() {
   const [role, setRole] = useState<Role>('dokter')
-  const [username, setUsername] = useState(DEMO.dokter)
-  const [password, setPassword] = useState('papscan1')
+  const [username, setUsername] = useState(DEMO?.dokter ?? '')
+  const [password, setPassword] = useState(DEMO ? 'papscan1' : '')
   const [remember, setRemember] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const { signIn } = useAuth()
+  const { user, ready, expired, signIn } = useAuth()
   const navigate = useNavigate()
+  const from = (useLocation().state as { from?: string } | null)?.from
+
+  if (ready && user) return <Navigate to={homeOf(user)} replace />
 
   const switchRole = (r: Role) => {
     setRole(r)
-    setUsername(DEMO[r])
+    if (DEMO) setUsername(DEMO[r])
     setError('')
   }
 
@@ -34,9 +41,16 @@ export default function Login() {
       return
     }
     setLoading(true)
-    const u = await login(role, username.trim())
-    signIn(u)
-    navigate(role === 'admin' ? '/admin' : '/dokter')
+    setError('')
+    try {
+      const { user: u } = await login(username.trim(), password, role, remember)
+      signIn(u)
+      const back = from && from.startsWith(`/${u.role}`) && !u.mustChangePassword ? from : null
+      navigate(back ?? homeOf(u), { replace: true })
+    } catch (err) {
+      setError(errMsg(err))
+      setLoading(false)
+    }
   }
 
   return (
@@ -77,6 +91,11 @@ export default function Login() {
               <span className="text-[14px] text-ink-3">Lupa sandi? Hubungi admin</span>
             </div>
 
+            {expired && !error && (
+              <p className="mt-4 flex items-center gap-1.5 rounded-[12px] bg-warn-bg px-3 py-2 text-[14px] text-warn-fg">
+                <Fi name="time-past" size={13} /> Sesi Anda berakhir. Silakan masuk lagi.
+              </p>
+            )}
             {error && <p className="mt-4 text-[14px] text-danger-fg">{error}</p>}
 
             <Button type="submit" className="mt-6 h-[52px] w-full text-[16px]" disabled={loading}>

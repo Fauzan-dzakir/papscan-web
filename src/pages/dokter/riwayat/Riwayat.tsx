@@ -6,6 +6,8 @@ import { Chip, Dropdown, IconAction, SearchField } from '../../../components/ui/
 import { Fi } from '../../../components/ui/Icon'
 import { Pagination } from '../../../components/ui/Misc'
 import { getExams } from '../../../services/api'
+import { errMsg } from '../../../services/http'
+import { recentPeriods } from '../../../lib/date'
 import type { ExamRecord } from '../../../types'
 
 const STATUSES = [
@@ -16,12 +18,7 @@ const STATUSES = [
 ]
 
 const PER = 8
-const PERIODS = [
-  { label: 'Desember 2026', from: 20261201, to: 20261231 },
-  { label: 'November 2026', from: 20261101, to: 20261130 },
-  { label: '3 bulan terakhir', from: 20260901, to: 20261231 },
-  { label: 'Semua waktu', from: 0, to: 99999999 },
-]
+const PERIODS = recentPeriods()
 
 export default function Riwayat() {
   const [list, setList] = useState<ExamRecord[]>([])
@@ -31,8 +28,14 @@ export default function Riwayat() {
   const [status, setStatus] = useState('Semua status')
   const [page, setPage] = useState(1)
 
+  const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
+
   useEffect(() => {
-    getExams().then(setList)
+    getExams()
+      .then(setList)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoaded(true))
   }, [])
 
   const filtered = useMemo(() => {
@@ -153,8 +156,8 @@ export default function Riwayat() {
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-ink-3">
-                    Tidak ada pemeriksaan pada filter ini.
+                  <td colSpan={7} className={error ? 'py-10 text-center text-danger-fg' : 'py-10 text-center text-ink-3'}>
+                    {error || (loaded ? 'Tidak ada pemeriksaan pada filter ini.' : 'Memuat…')}
                   </td>
                 </tr>
               )}

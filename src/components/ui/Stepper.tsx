@@ -10,7 +10,7 @@ export interface Step {
 export const EXAM_STEPS: Step[] = [
   { title: 'Pasien', desc: 'Pilih atau tambah pasien', icon: 'user' },
   { title: 'Upload gambar', desc: 'Foto lapang pandang', icon: 'cloud-upload-alt' },
-  { title: 'Pilih sel', desc: 'Crop 80×80 tiap sel', icon: 'square-dashed' },
+  { title: 'Pilih sel', desc: 'Tandai sel, crop 224×224', icon: 'square-dashed' },
   { title: 'Hasil & evaluasi', desc: 'Verifikasi atau koreksi', icon: 'microscope' },
 ]
 

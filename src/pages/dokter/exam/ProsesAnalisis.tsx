@@ -4,51 +4,79 @@ import { Button } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { ResultBadge } from '../../../components/ui/Badge'
 import { Stepper } from '../../../components/ui/Stepper'
-import { Check } from '../../../components/ui/Icon'
-import { CellThumb } from '../../../components/ui/Misc'
+import { Check, Fi } from '../../../components/ui/Icon'
+import { CellThumb, CropThumb } from '../../../components/ui/Misc'
 import { cx } from '../../../lib/cx'
 import { groupOf } from '../../../lib/cells'
+import { dateTimeLabel } from '../../../lib/date'
+import { modelLabel } from '../../../lib/model'
 import { useApp } from '../../../context/AppContext'
 import { analyzeCells } from '../../../services/api'
-import type { CellResult } from '../../../types'
-import { useExamDraft } from './shared'
-
-const STEP_MS = 850
+import { errMsg } from '../../../services/http'
+import type { AnalyzeResponse, CellResult } from '../../../types'
+import { EXAM_PATH, useExamDraft } from './shared'
 
 export default function ProsesAnalisis() {
   const draft = useExamDraft()
-  const { setExam } = useApp()
+  const { setExam, model, threshold, refreshReviewCount } = useApp()
   const nav = useNavigate()
   const p = draft.patient!
+  const [cells] = useState(() => draft.picked.filter((c) => c.selected))
   const [results, setResults] = useState<CellResult[]>([])
   const [done, setDone] = useState(0)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const req = useRef<Promise<AnalyzeResponse> | null>(null)
   const timer = useRef<number>()
-  const total = draft.picked.length
-  const fieldsUsed = new Set(draft.picked.map((c) => c.field)).size
+  const total = cells.length
+  const fieldsUsed = new Set(cells.map((c) => c.field)).size
+  // animasi per sel dipercepat supaya total ± 2,5 detik setelah hasil server masuk
+  const STEP_MS = Math.min(850, Math.max(80, Math.round(2500 / Math.max(1, total))))
 
+  // satu panggilan ke server untuk semua sel (dijaga supaya tidak terkirim dua kali)
   useEffect(() => {
     let alive = true
-    analyzeCells(draft.picked).then((r) => {
-      if (!alive) return
-      setResults(r)
-      setExam((d) => ({ ...d, patient: p, picked: draft.picked, results: r, evals: {} }))
-    })
+    if (!req.current) req.current = analyzeCells(draft.examId!, cells)
+    req.current
+      .then((r) => {
+        if (!alive) return
+        setResults(r.results)
+        setExam((d) => ({
+          ...d,
+          results: r.results,
+          evals: {},
+          status: r.status,
+          pendingAnalysis: false,
+          modelMode: r.modelMode,
+          modelVersion: r.modelVersion,
+          analyzedAt: dateTimeLabel(),
+        }))
+        refreshReviewCount()
+      })
+      .catch((e) => alive && setError(errMsg(e)))
     return () => {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [attempt])
+
+  const retry = () => {
+    req.current = null
+    setError('')
+    setAttempt((a) => a + 1)
+  }
 
   useEffect(() => {
     if (!results.length) return
     if (done >= total) {
-      timer.current = window.setTimeout(() => nav('/dokter/pemeriksaan-baru/hasil-analisis'), 1400)
+      timer.current = window.setTimeout(() => nav(EXAM_PATH.results), 1400)
       return () => window.clearTimeout(timer.current)
     }
     timer.current = window.setTimeout(() => setDone((d) => d + 1), STEP_MS)
     return () => window.clearTimeout(timer.current)
-  }, [done, results, total, nav])
+  }, [done, results, total, nav, STEP_MS])
 
+  const fieldOf = (id: string) => draft.files.find((f) => f.id === id)
   const pct = total ? Math.round((done / total) * 100) : 0
   const finished = done >= total && results.length > 0
 
@@ -59,16 +87,31 @@ export default function ProsesAnalisis() {
     return finished ? 'done' : 'todo'
   }
   const stages = [
-    ['Crop & ubah ukuran', 'Setiap sel menjadi 80 × 80 px'],
-    ['Normalisasi warna', 'Menyamakan pewarnaan antar slide'],
-    ['Klasifikasi CNN (VGG-19)', 'Memprediksi 5 jenis sel'],
-    ['Menyusun alasan & heatmap', finished ? 'Heatmap siap' : 'Menunggu klasifikasi selesai'],
+    ['Crop & ubah ukuran', 'Kotak dipotong dari gambar asli, dijadikan persegi, lalu 224 × 224 px'],
+    ['Normalisasi warna', 'Normalisasi warna seperti saat model dilatih'],
+    [model?.mode === 'model' ? `Klasifikasi ${modelLabel(model)}` : 'Klasifikasi CNN', 'Memprediksi 5 jenis sel'],
+    ['Menyusun alasan & heatmap', finished ? 'Heatmap Grad-CAM siap' : 'Menunggu klasifikasi selesai'],
   ]
 
   return (
     <>
       <PageHeader title="Menganalisis sel" sub={`${p.name} · ${p.id} · ${total} sel dari ${fieldsUsed} lapang pandang`} />
       <Stepper current={3} />
+
+      {error && (
+        <div role="alert" className="mb-5 flex flex-wrap items-center gap-3 rounded-card border border-danger-line bg-danger-bg px-5 py-4 text-[14px] text-danger-fg">
+          <Fi name="triangle-warning" size={16} />
+          <span className="min-w-[220px] flex-1">
+            <b className="font-semibold">Analisis gagal.</b> {error}
+          </span>
+          <Button variant="outline" className="h-10" onClick={() => nav(EXAM_PATH.pick)}>
+            Kembali ke pilih sel
+          </Button>
+          <Button className="h-10" onClick={retry}>
+            Coba lagi
+          </Button>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-[1fr_394px]">
         <Card>
@@ -82,18 +125,31 @@ export default function ProsesAnalisis() {
             <div className="h-full rounded-pill bg-primary transition-[width] duration-700" style={{ width: `${pct}%` }} />
           </div>
           <ul className="mt-3">
-            {draft.picked.map((c, i) => {
+            {cells.map((c, i) => {
               const r = results[i]
-              const st = i < done ? 'done' : i === done ? 'run' : 'wait'
+              const st = i < done ? 'done' : i === done && !error ? 'run' : 'wait'
+              const f = fieldOf(c.field)
               return (
                 <li key={c.id} className="flex items-center gap-4 border-b border-line py-3.5">
-                  <CellThumb src={c.img ?? ''} size={52} className={cx('rounded-[14px]', st === 'wait' && 'opacity-50 grayscale')} />
+                  {r ? (
+                    <CellThumb src={r.img} size={52} className="rounded-[14px]" />
+                  ) : (
+                    <CropThumb
+                      src={f?.preview ?? ''}
+                      x={c.x}
+                      y={c.y}
+                      sizePct={c.size}
+                      aspect={f ? f.width / f.height : 4 / 3}
+                      size={52}
+                      className={cx('rounded-[14px]', st === 'wait' && 'opacity-50 grayscale')}
+                    />
+                  )}
                   <span className="text-[15px] font-semibold text-ink">Sel {i + 1}</span>
                   <span className="ml-auto flex items-center gap-2 text-[15px]">
                     {st === 'done' && r && (
                       <>
                         <ResultBadge result={groupOf(r.predicted)} />
-                        <span className={cx('w-10 text-right font-semibold', r.confidence < 70 ? 'text-abnormal-strong' : 'text-ink')}>{r.confidence}%</span>
+                        <span className={cx('w-10 text-right font-semibold', (r.lowConfidence ?? r.confidence < threshold) ? 'text-abnormal-strong' : 'text-ink')}>{r.confidence}%</span>
                       </>
                     )}
                     {st === 'run' && (
@@ -135,9 +191,15 @@ export default function ProsesAnalisis() {
             })}
           </ul>
           <p className="mt-4 text-[13px] text-ink-3">
-            {finished ? 'Analisis selesai. Membuka hasil…' : `Perkiraan selesai ± ${Math.max(1, Math.ceil(((total - done) * STEP_MS) / 1000))} detik. Halaman berpindah ke hasil secara otomatis.`}
+            {error
+              ? 'Analisis belum berhasil. Periksa pesan di atas.'
+              : finished
+                ? 'Analisis selesai. Membuka hasil…'
+                : results.length
+                  ? 'Menyusun hasil. Halaman berpindah ke hasil secara otomatis.'
+                  : 'Server sedang memotong sel dan menjalankan model. Halaman berpindah ke hasil secara otomatis.'}
           </p>
-          <Button className="mt-4 h-12 w-full" disabled={!results.length} onClick={() => nav('/dokter/pemeriksaan-baru/hasil-analisis')}>
+          <Button className="mt-4 h-12 w-full" disabled={!results.length} onClick={() => nav(EXAM_PATH.results)}>
             Lihat hasil
           </Button>
         </Card>

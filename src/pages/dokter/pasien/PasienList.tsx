@@ -7,6 +7,7 @@ import { Chip, Dropdown, IconAction, SearchField } from '../../../components/ui/
 import { Fi } from '../../../components/ui/Icon'
 import { Avatar, Pagination } from '../../../components/ui/Misc'
 import { getPatients } from '../../../services/api'
+import { errMsg } from '../../../services/http'
 import type { Patient } from '../../../types'
 
 const PER = 8
@@ -18,8 +19,14 @@ export default function PasienList() {
   const [sort, setSort] = useState('Pemeriksaan terbaru')
   const [page, setPage] = useState(1)
 
+  const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
+
   useEffect(() => {
-    getPatients().then(setList)
+    getPatients()
+      .then(setList)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoaded(true))
   }, [])
 
   const filtered = useMemo(() => {
@@ -149,7 +156,7 @@ export default function PasienList() {
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-10 text-center text-ink-3">
-                    Tidak ada pasien yang cocok.
+                    {error || (!loaded ? 'Memuat…' : list.length ? 'Tidak ada pasien yang cocok.' : 'Belum ada pasien terdaftar.')}
                   </td>
                 </tr>
               )}

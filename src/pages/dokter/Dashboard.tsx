@@ -1,34 +1,59 @@
+import { useEffect, useState } from 'react'
 import { ButtonLink } from '../../components/ui/Button'
 import { IconAction, PillAction } from '../../components/ui/Dropdown'
 import { Fi } from '../../components/ui/Icon'
 import { Card, PageHeader, StatCard } from '../../components/ui/Card'
 import { ResultBadge } from '../../components/ui/Badge'
-import { doctorDashboard as d } from '../../mocks/exams'
 import { useApp } from '../../context/AppContext'
 import { useAuth } from '../../context/AuthContext'
+import { getDoctorDashboard } from '../../services/api'
+import { errMsg } from '../../services/http'
+import type { DoctorDashboard } from '../../types'
 
 export default function DokterDashboard() {
-  const { threshold, resetExam } = useApp()
+  const { resetExam } = useApp()
   const { user } = useAuth()
-  const max = Math.max(...d.weekly.map((w) => w.normal)) * 1.05
-  const firstName = user?.name.replace(/^dr\.\s*/, '').split(' ')[0] ?? 'Rina'
+  const [d, setD] = useState<DoctorDashboard | null>(null)
+  const [error, setError] = useState('')
+  const firstName = user?.name.replace(/^dr\.\s*/i, '').split(' ')[0] ?? ''
+
+  useEffect(() => {
+    getDoctorDashboard()
+      .then(setD)
+      .catch((e) => setError(errMsg(e)))
+  }, [])
+
+  const header = (
+    <PageHeader
+      title="Dashboard"
+      sub={d ? `Halo dr. ${firstName}, ini ringkasan pemeriksaan Anda bulan ${d.month}` : `Halo dr. ${firstName}`}
+      actions={
+        <ButtonLink to="/dokter/pemeriksaan-baru" onClick={resetExam} className="h-12 px-5">
+          + Pemeriksaan Baru
+        </ButtonLink>
+      }
+    />
+  )
+  if (!d)
+    return (
+      <>
+        {header}
+        <div className={error ? 'py-16 text-center text-danger-fg' : 'py-16 text-center text-ink-3'}>{error || 'Memuat…'}</div>
+      </>
+    )
+
+  const threshold = d.threshold
+  const max = Math.max(1, ...d.weekly.flatMap((w) => [w.normal, w.abnormal])) * 1.05
+  const maxType = Math.max(1, ...d.abnormalTypes.map((t) => t.count))
 
   return (
     <>
-      <PageHeader
-        title="Dashboard"
-        sub={`Halo dr. ${firstName}, ini ringkasan pemeriksaan Anda bulan ${d.month}`}
-        actions={
-          <ButtonLink to="/dokter/pemeriksaan-baru" onClick={resetExam} className="h-12 px-5">
-            + Pemeriksaan Baru
-          </ButtonLink>
-        }
-      />
+      {header}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard accent icon="microscope" label="Pemeriksaan bulan ini" value={d.examsThisMonth} hint={`+${d.examsDelta} dari bulan lalu`} />
+        <StatCard accent icon="microscope" label="Pemeriksaan bulan ini" value={d.examsThisMonth} hint={`${d.examsDelta >= 0 ? '+' : ''}${d.examsDelta} dari bulan lalu`} />
         <StatCard icon="triangle-warning" iconTone="bg-abnormal-bg text-abnormal-strong" label="Hasil abnormal" value={d.abnormal} valueClass="text-abnormal-strong" hint={`${d.abnormalPct}% dari pemeriksaan`} />
-        <StatCard icon="time-check" iconTone="bg-warn-bg text-warn-fg" label="Perlu ditinjau" value={d.needReview} valueClass="text-abnormal-strong" hint={`Keyakinan di bawah ${threshold}%`} />
+        <StatCard icon="time-check" iconTone="bg-warn-bg text-warn-fg" label="Perlu ditinjau" value={d.needReview} valueClass="text-abnormal-strong" hint={`Keyakinan di bawah ${threshold}% atau lolos ambang skrining`} />
         <StatCard icon="pencil" label="Koreksi dari Anda" value={d.corrections} valueClass="text-primary" hint="Membantu model belajar" />
       </div>
 
@@ -70,7 +95,7 @@ export default function DokterDashboard() {
                   <span className="font-semibold text-ink">{t.count} sel</span>
                 </div>
                 <div className="mt-1.5 h-[7px] overflow-hidden rounded-pill bg-[#EEF0F4]">
-                  <div className="h-full rounded-pill bg-abnormal-bar" style={{ width: `${(t.count / 15) * 100}%` }} />
+                  <div className="h-full rounded-pill bg-abnormal-bar" style={{ width: `${(t.count / maxType) * 100}%` }} />
                 </div>
               </div>
             ))}
@@ -87,7 +112,7 @@ export default function DokterDashboard() {
             </span>
             <div>
               <h2 className="card-title">Perlu ditinjau</h2>
-              <div className="text-[13px] text-ink-3">{d.toReview.length} pemeriksaan dengan keyakinan di bawah {threshold}%</div>
+              <div className="text-[13px] text-ink-3">{d.needReview} pemeriksaan dengan sel ragu yang belum dievaluasi</div>
             </div>
           </div>
           <PillAction to="/dokter/review" icon="list-check" iconRight="arrow-small-right">
@@ -106,8 +131,15 @@ export default function DokterDashboard() {
               </tr>
             </thead>
             <tbody>
+              {d.toReview.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-ink-3">
+                    Tidak ada pemeriksaan yang perlu ditinjau.
+                  </td>
+                </tr>
+              )}
               {d.toReview.map((r) => (
-                <tr key={r.rm}>
+                <tr key={r.exam}>
                   <td>
                     <div className="font-medium">{r.name}</div>
                     <div className="text-[13px] text-ink-3">{r.rm}</div>
@@ -117,8 +149,8 @@ export default function DokterDashboard() {
                     <ResultBadge result={r.result} />
                   </td>
                   <td>
-                    <span className="font-semibold text-abnormal-strong">{r.conf}%</span>
-                    <span className="text-[13px] text-ink-3"> · di bawah batas {threshold}%</span>
+                    <span className={r.conf < threshold ? 'font-semibold text-abnormal-strong' : 'font-semibold text-ink'}>{r.conf}%</span>
+                    <span className="text-[13px] text-ink-3"> · {r.conf < threshold ? `di bawah batas ${threshold}%` : 'terendah'}</span>
                   </td>
                   <td className="text-right">
                     <div className="flex justify-end gap-2">

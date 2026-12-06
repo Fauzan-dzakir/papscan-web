@@ -53,7 +53,7 @@ const StepNum = ({ n }: { n: number }) => <span className="grid h-10 w-10 place-
 const steps: ExpandItem[] = [
   ['Pilih pasien', 'Data pasien', 'Cari pasien yang sudah terdaftar atau tambah pasien baru. Nomor rekam medis dibuat otomatis.', img.tabungDarah],
   ['Upload gambar', 'Lapang pandang', 'Upload foto pap smear dari mikroskop. Sistem mengecek format, ukuran, resolusi, dan ketajaman gambar.', img.smear001],
-  ['Pilih sel', 'Crop 80×80', 'Tandai sel yang mau diperiksa. Setiap sel dipotong otomatis menjadi gambar kecil 80×80 piksel.', img.selParabasal],
+  ['Pilih sel', 'Crop 224×224', 'Tandai sel yang mau diperiksa. Setiap sel dipotong otomatis dari gambar asli lalu diubah menjadi 224×224 piksel.', img.selParabasal],
   ['Model menganalisis', 'CNN', 'Model menebak jenis tiap sel lengkap dengan persentase keyakinan dan heatmap yang menunjukkan alasannya.', img.mikroskop],
   ['Dokter memverifikasi', 'Keputusan dokter', 'Dokter setuju atau mengoreksi tiap tebakan. Koreksi masuk dataset untuk melatih ulang model.', img.penelitiPipet],
 ].map(([title, tag, desc, image], i) => ({
@@ -177,7 +177,7 @@ const features = [
 ]
 
 const layers = [
-  { k: 'Input', t: 'Gambar sel', d: '80×80 piksel, 3 warna' },
+  { k: 'Input', t: 'Gambar sel', d: '224×224 piksel, 3 warna' },
   { k: 'Lapisan 1', t: 'Konvolusi', d: 'Mengenali tepi dan tekstur' },
   { k: 'Lapisan 2', t: 'Pooling', d: 'Merangkum ciri penting' },
   { k: 'Lapisan 3', t: 'Lapisan penuh', d: 'Menggabungkan semua ciri' },
@@ -269,14 +269,14 @@ export default function Landing() {
             </div>
             <div className="absolute bottom-5 left-5 right-5 text-white">
               <div className="text-[13px] text-white/85">Dari gambar lapang pandang</div>
-              <div className="mt-0.5 text-[20px] font-semibold">Tiap sel dipotong 80×80 lalu dianalisis</div>
+              <div className="mt-0.5 text-[20px] font-semibold">Tiap sel dipotong, diubah ke 224×224, lalu dianalisis</div>
             </div>
           </div>
           <div className="flex min-h-[220px] flex-col justify-between rounded-panel bg-lime p-6">
             <span className="w-fit rounded-pill bg-ink/10 px-2.5 py-1 text-[13px] font-semibold text-ink">Model v1.2</span>
             <div>
-              <div className="text-[48px] font-bold leading-none tracking-title text-ink">96,0%</div>
-              <div className="mt-2 text-[14px] text-ink-2">akurasi pada 810 sel uji</div>
+              <div className="text-[48px] font-bold leading-none tracking-title text-ink">95,9%</div>
+              <div className="mt-2 text-[14px] text-ink-2">akurasi pada 762 sel uji</div>
             </div>
           </div>
           <div className="relative min-h-[220px] overflow-hidden rounded-panel">
@@ -284,7 +284,7 @@ export default function Landing() {
             <div className="absolute inset-0 bg-gradient-to-t from-ink/80 via-ink/25 to-transparent" />
             <div className="absolute bottom-6 left-6 right-6 text-white">
               <div className="text-[48px] font-bold leading-none tracking-title">4.049</div>
-              <div className="mt-2 text-[14px] text-white/85">sel SIPaKMeD untuk melatih model</div>
+              <div className="mt-2 text-[14px] text-white/85">sel SIPaKMeD untuk melatih dan menguji model</div>
             </div>
           </div>
         </div>
@@ -364,9 +364,9 @@ export default function Landing() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               {[
-                ['4.049', 'gambar sel untuk melatih model'],
+                ['4.049', 'gambar sel untuk melatih dan menguji model'],
                 ['5', 'jenis sel yang dikenali'],
-                ['96,0%', 'akurasi data uji (v1.2)'],
+                ['95,9%', 'akurasi data uji (v1.2)'],
                 ['70%', 'batas confidence bawaan'],
               ].map(([v, l]) => (
                 <div key={l} className="rounded-[22px] border border-white/10 bg-white/[0.04] p-6">
@@ -441,13 +441,13 @@ export default function Landing() {
             <div className="rounded-card bg-surface p-6">
               <div className="flex items-center justify-between">
                 <h3 className="text-[19px] font-semibold text-ink">Pembagian 4.049 sel</h3>
-                <span className="text-[13px] text-ink-3">80 : 20</span>
+                <span className="text-[13px] text-ink-3">81 : 19</span>
               </div>
               <div className="mt-3 flex h-11 overflow-hidden rounded-[12px] text-[14px] font-semibold">
-                <div className="flex items-center bg-primary px-4 text-white" style={{ width: '80%' }}>
-                  Data latih · 3.239 sel
+                <div className="flex items-center bg-primary px-4 text-white" style={{ width: '81%' }}>
+                  Data latih · 3.287 sel
                 </div>
-                <div className="flex flex-1 items-center bg-lime px-3 text-ink">Uji · 810</div>
+                <div className="flex flex-1 items-center bg-lime px-3 text-ink">Uji · 762</div>
               </div>
               <p className="mt-3 text-[13px] leading-snug text-ink-3">Data uji disimpan terpisah dan tidak pernah dipakai saat latihan, supaya akurasinya jujur.</p>
               <div className="my-4 h-px bg-line" />
@@ -456,11 +456,7 @@ export default function Landing() {
                 <span className="text-[13px] text-ink-3">skala 93–97%</span>
               </div>
               <div className="mt-4 space-y-2.5">
-                {[
-                  { v: 'v1.0', label: 'SIPaKMeD saja', acc: '95,4%', w: 60, cls: 'bg-[#CBD5E1] text-ink' },
-                  { v: 'v1.1', label: '+ 41 koreksi · ditolak', acc: '95,1%', w: 52, cls: 'bg-[#FDBA74] text-abnormal-fg' },
-                  { v: 'v1.2', label: '+ 112 koreksi · aktif', acc: '96,0%', w: 75, cls: 'bg-primary text-white' },
-                ].map((r) => (
+                {[{ v: 'v1.2', label: 'SIPaKMeD · aktif', acc: '95,9%', w: 73, cls: 'bg-primary text-white' }].map((r) => (
                   <div key={r.v} className="grid grid-cols-[40px_1fr] items-center gap-3">
                     <span className="text-[14px] font-semibold text-ink">{r.v}</span>
                     <div className="h-[34px] rounded-[10px] bg-white">
@@ -471,6 +467,12 @@ export default function Landing() {
                     </div>
                   </div>
                 ))}
+                <div className="grid grid-cols-[40px_1fr] items-center gap-3">
+                  <span className="text-[14px] font-semibold text-ink-4">baru</span>
+                  <div className="flex h-[34px] items-center rounded-[10px] border border-dashed border-[#CBD5E1] px-3 text-[13px] text-ink-3">
+                    <span className="truncate">Dilatih ulang dari koreksi dokter · aktif bila lebih akurat</span>
+                  </div>
+                </div>
               </div>
             </div>
 

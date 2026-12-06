@@ -2,25 +2,40 @@ import { Link } from 'react-router-dom'
 import { cx } from '../../lib/cx'
 import { CELL_TYPES, SHORT } from '../../lib/cells'
 import { useApp } from '../../context/AppContext'
+import type { CellType } from '../../types'
 import { Fi } from '../ui/Icon'
 
-/** Minimal koreksi dokter sebelum latih ulang boleh dijalankan */
-export const MIN_FEEDBACK = 100
-
 export const FLOW_STEPS = [
-  { key: 'kumpul', icon: 'comment-medical', title: 'Kumpulkan koreksi', desc: `Minimal ${MIN_FEEDBACK} koreksi dokter`, to: '/admin/feedback' },
+  { key: 'kumpul', icon: 'comment-medical', title: 'Kumpulkan koreksi', desc: 'Minimal {min} koreksi dokter', to: '/admin/feedback' },
   { key: 'tinjau', icon: 'list-check', title: 'Tinjau feedback', desc: 'Pilih koreksi yang layak dipakai', to: '/admin/feedback' },
   { key: 'latih', icon: 'brain', title: 'Latih ulang', desc: 'Buat versi model baru', to: '/admin/model/latih-ulang' },
   { key: 'uji', icon: 'chart-histogram', title: 'Uji & aktifkan', desc: 'Bandingkan dengan model aktif', to: '/admin/model/hasil-uji' },
 ] as const
 
-/** Posisi alur pembaruan model saat ini (0..3) berdasar data feedback */
+/**
+ * Posisi alur pembaruan model (0..2) dari antrean koreksi di server. Tahap 2–3 juga ditentukan halaman
+ * dari job latih ulang yang menunggu model dan versi Kandidat.
+ */
 export function useModelFlow() {
-  const { feedbackCount, feedbackUsed } = useApp()
-  const enough = feedbackCount >= MIN_FEEDBACK
+  const { feedback, feedbackCount, feedbackUsed, minFeedback } = useApp()
+  const discarded = feedback?.discarded ?? 0
+  // koreksi yang belum dibuang admin (yang belum ditinjau dihitung ikut dipakai)
+  const usable = feedbackCount - discarded
+  const enough = usable >= minFeedback
   const reviewed = feedbackUsed !== null
   const step = !enough ? 0 : !reviewed ? 1 : 2
-  return { step, enough, reviewed, feedbackCount, feedbackUsed, need: Math.max(0, MIN_FEEDBACK - feedbackCount) }
+  return {
+    step,
+    enough,
+    reviewed,
+    feedbackCount,
+    feedbackUsed,
+    min: minFeedback,
+    used: feedback?.used ?? 0,
+    discarded,
+    unreviewed: feedback?.unreviewed ?? 0,
+    need: Math.max(0, minFeedback - usable),
+  }
 }
 
 /**
@@ -28,6 +43,7 @@ export function useModelFlow() {
  * tahap sebelumnya dianggap selesai.
  */
 export function ModelPipeline({ current, compact, className }: { current: number; compact?: boolean; className?: string }) {
+  const { minFeedback } = useApp()
   return (
     <ol className={cx('relative grid grid-cols-2 gap-y-4 md:grid-cols-4', className)} aria-label="Alur pembaruan model">
       {FLOW_STEPS.map((s, i) => {
@@ -55,7 +71,7 @@ export function ModelPipeline({ current, compact, className }: { current: number
             <span className={cx('min-w-0', compact ? 'mt-1.5' : 'mt-2.5')}>
               {!compact && <span className={cx('block text-[11px] font-bold uppercase tracking-[.12em]', now ? 'text-primary' : 'text-ink-4')}>Tahap {i + 1}</span>}
               <span className={cx('block font-semibold', compact ? 'text-[13px]' : 'text-[15px]', done || now ? 'text-ink' : 'text-ink-3')}>{s.title}</span>
-              {!compact && <span className="block text-[12.5px] text-ink-3">{s.desc}</span>}
+              {!compact && <span className="block text-[12.5px] text-ink-3">{s.desc.replace('{min}', String(minFeedback))}</span>}
             </span>
           </>
         )
@@ -98,7 +114,7 @@ export function PipelineStrip({ current }: { current: number }) {
 }
 
 /** Confusion matrix 5×5 (baris = label sebenarnya, kolom = tebakan) */
-export function ConfusionMatrix({ matrix }: { matrix: number[][] }) {
+export function ConfusionMatrix({ matrix, classes = CELL_TYPES }: { matrix: number[][]; classes?: CellType[] }) {
   const maxOff = Math.max(1, ...matrix.flatMap((r, i) => r.filter((_, j) => j !== i)))
   const total = (i: number) => matrix[i].reduce((s, v) => s + v, 0)
   return (
@@ -107,7 +123,7 @@ export function ConfusionMatrix({ matrix }: { matrix: number[][] }) {
         <thead>
           <tr>
             <th className="text-left text-[11px] font-semibold uppercase tracking-wider text-ink-4">Asli ↓ / Tebakan →</th>
-            {CELL_TYPES.map((t) => (
+            {classes.map((t) => (
               <th key={t} className="pb-1 font-semibold text-ink-3">
                 {SHORT[t]}
               </th>
@@ -118,14 +134,14 @@ export function ConfusionMatrix({ matrix }: { matrix: number[][] }) {
         <tbody>
           {matrix.map((row, i) => (
             <tr key={i}>
-              <th className="w-[120px] pr-2 text-left font-normal leading-tight text-ink-2">{CELL_TYPES[i]}</th>
+              <th className="w-[120px] pr-2 text-left font-normal leading-tight text-ink-2">{classes[i]}</th>
               {row.map((v, j) => {
                 const diag = i === j
                 const a = v / maxOff
                 return (
                   <td
                     key={j}
-                    title={`${CELL_TYPES[i]} ditebak ${CELL_TYPES[j]}: ${v} sel`}
+                    title={`${classes[i]} ditebak ${classes[j]}: ${v} sel`}
                     className={cx(
                       'h-11 min-w-[46px] rounded-[10px] text-center font-semibold transition-transform hover:scale-[1.06]',
                       diag ? 'bg-primary text-white' : v === 0 ? 'bg-surface text-ink-4' : 'text-abnormal-fg',
@@ -136,7 +152,7 @@ export function ConfusionMatrix({ matrix }: { matrix: number[][] }) {
                   </td>
                 )
               })}
-              <td className="pl-1 text-center text-[12.5px] font-semibold text-ink-2">{((row[i] / total(i)) * 100).toFixed(1).replace('.', ',')}%</td>
+              <td className="pl-1 text-center text-[12.5px] font-semibold text-ink-2">{total(i) ? `${((row[i] / total(i)) * 100).toFixed(1).replace('.', ',')}%` : '–'}</td>
             </tr>
           ))}
         </tbody>

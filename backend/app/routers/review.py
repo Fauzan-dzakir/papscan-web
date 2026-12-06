@@ -1,7 +1,7 @@
 """Dashboard dokter dan antrean Review & Evaluasi.
 
-Bentuk JSON sama dengan `doctorDashboard`, `unverified`, `lowConfidence`, dan `corrected` di src/mocks/exams.ts,
-kecuali `img` yang sekarang berupa URL gambar sel (bukan kunci gambar contoh).
+Bentuk JSON sama dengan `DoctorDashboard` dan `ReviewQueues` di src/types.ts
+(`img` berupa URL gambar sel).
 """
 from __future__ import annotations
 

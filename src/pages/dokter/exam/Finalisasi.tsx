@@ -6,36 +6,49 @@ import { Badge, ResultBadge } from '../../../components/ui/Badge'
 import { Checkbox, Field, Select, Textarea } from '../../../components/ui/Form'
 import { Stepper } from '../../../components/ui/Stepper'
 import { CellThumb } from '../../../components/ui/Misc'
+import { Fi } from '../../../components/ui/Icon'
 import { groupOf } from '../../../lib/cells'
 import { useApp } from '../../../context/AppContext'
 import { finalizeExam } from '../../../services/api'
-import { useExamDraft } from './shared'
+import { errMsg } from '../../../services/http'
+import { EXAM_PATH, useExamDraft } from './shared'
 import { SummaryBanner, finalType } from './HasilAnalisis'
 
 export default function Finalisasi() {
-  const draft = useExamDraft({ demoEvals: true })
-  const { setExam, threshold } = useApp()
+  const draft = useExamDraft()
+  const { setExam, threshold, refreshReviewCount } = useApp()
   const nav = useNavigate()
   const p = draft.patient!
   const { results, evals } = draft
-  const hasAbn = results.some((r) => groupOf(finalType(r, evals[r.id])) === 'Abnormal')
+  const abnTypes = Array.from(new Set(results.map((r) => finalType(r, evals[r.id])).filter((t) => groupOf(t) === 'Abnormal')))
+  const hasAbn = abnTypes.length > 0
   const [conclusion, setConclusion] = useState(draft.conclusion || (hasAbn ? 'Abnormal (sesuai hasil sel)' : 'Normal (sesuai hasil sel)'))
-  const [note, setNote] = useState(draft.note || (hasAbn ? 'Ditemukan sel koilosit. Rencana tindak lanjut: [diisi dokter].' : 'Tidak ditemukan sel abnormal. Kontrol pap smear rutin sesuai jadwal.'))
+  const [note, setNote] = useState(
+    draft.note || (hasAbn ? `Ditemukan sel ${abnTypes.join(', ')}. Rencana tindak lanjut: [diisi dokter].` : 'Tidak ditemukan sel abnormal. Kontrol pap smear rutin sesuai jadwal.'),
+  )
   const [ok, setOk] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const pending = results.filter((r) => !evals[r.id]).length
   const corrections = results.filter((r) => evals[r.id]?.kind === 'corrected').length
 
   const save = async () => {
     setSaving(true)
-    await finalizeExam({ patientId: p.id, conclusion, note })
-    setExam((d) => ({ ...d, patient: p, results, picked: draft.picked, evals, conclusion, note, savedAt: '3 Des 2026, 09.31' }))
-    nav('/dokter/pemeriksaan-baru/laporan')
+    setError('')
+    try {
+      const res = await finalizeExam(draft.examId!, { conclusion, note })
+      setExam((d) => ({ ...d, conclusion, note, savedAt: res.savedAt, reportId: res.reportId, status: res.status }))
+      refreshReviewCount()
+      nav(EXAM_PATH.report)
+    } catch (e) {
+      setError(errMsg(e))
+      setSaving(false)
+    }
   }
 
   return (
     <>
-      <PageHeader title="Ringkasan & verifikasi akhir" sub={`${p.name} · ${p.id} · 3 Des 2026`} />
+      <PageHeader title="Ringkasan & verifikasi akhir" sub={`${p.name} · ${p.id} · ${draft.date}`} />
       <Stepper current={3} />
 
       <div className="grid items-start gap-5 xl:grid-cols-[1fr_400px]">
@@ -82,7 +95,7 @@ export default function Finalisasi() {
           {pending > 0 && (
             <p className="mt-4 rounded-[14px] bg-warn-bg px-4 py-3 text-[14px] text-warn-fg">
               {pending} sel belum dievaluasi. Hasil model untuk sel tersebut akan dipakai apa adanya.{' '}
-              <button className="font-semibold underline" onClick={() => nav('/dokter/pemeriksaan-baru/hasil-analisis')}>
+              <button className="font-semibold underline" onClick={() => nav(EXAM_PATH.results)}>
                 Kembali ke evaluasi
               </button>
             </p>
@@ -103,9 +116,14 @@ export default function Finalisasi() {
               <Textarea id="cat" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
             <Checkbox checked={ok} onChange={(e) => setOk(e.target.checked)} className="text-[14px]" label={`Saya sudah meninjau ${results.length === 5 ? 'kelima' : 'semua'} sel dan menyetujui kesimpulan ini.`} />
-            <Button className="h-12 w-full" disabled={!ok || saving} onClick={save}>
+            <Button className="h-12 w-full" disabled={!ok || saving || !conclusion.trim()} onClick={save}>
               {saving ? 'Menyimpan…' : 'Verifikasi & simpan ke riwayat'}
             </Button>
+            {error && (
+              <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger-fg">
+                <Fi name="exclamation" size={13} /> {error}
+              </p>
+            )}
             <p className="text-[13px] text-ink-3">
               Setelah disimpan, status menjadi Terverifikasi{corrections ? ` dan ${corrections} koreksi masuk ke dataset feedback` : ''}.
             </p>

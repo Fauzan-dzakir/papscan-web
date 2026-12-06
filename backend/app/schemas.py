@@ -159,7 +159,7 @@ class ImageOut(Api):
 
 
 class FieldOut(Api):
-    """Sama dengan Field di mocks/analysis.ts."""
+    """Sama dengan Field di src/types.ts."""
     id: str
     file: str
     src: str
@@ -168,7 +168,7 @@ class FieldOut(Api):
 
 
 class DetectedCellOut(Api):
-    """Sama dengan PickedCell di mocks/analysis.ts."""
+    """Sama dengan PickedCell di src/types.ts."""
     id: int
     field: str
     x: float

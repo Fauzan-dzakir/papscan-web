@@ -2,17 +2,26 @@
 
 Website pendukung keputusan klinis untuk analisis pap smear berbasis CNN (dataset SIPaKMeD).
 Frontend ini dibangun dengan **React 18 + Vite + TypeScript + Tailwind CSS + React Router**.
-Semua data masih **mock** (belum terhubung ke backend / model CNN asli).
+Data berasal dari backend FastAPI di folder `backend/` (model CNN asli, database SQLite).
 
 ## Menjalankan
 
-Butuh Node.js 18 atau lebih baru.
+Butuh Node.js 18 atau lebih baru, dan backend yang menyala (lihat `backend/README.md`).
 
-```bash
+```powershell
+# terminal 1: backend (http://localhost:8000)
+cd papscan-web/backend
+.venv\Scripts\activate
+python run.py
+
+# terminal 2: frontend (http://localhost:5173)
 cd papscan-web
 npm install
-npm run dev        # http://localhost:5173
+npm run dev
 ```
+
+Saat pengembangan, Vite meneruskan semua permintaan `/api` ke `http://localhost:8000` (lihat `vite.config.ts`).
+Setelah `npm run build`, backend menyajikan folder `dist/` di alamat yang sama (http://localhost:8000).
 
 Perintah lain:
 
@@ -22,14 +31,17 @@ Perintah lain:
 | `npm run build`     | Typecheck + build produksi ke `dist/`          |
 | `npm run preview`   | Menyajikan hasil build (`dist/`) secara lokal  |
 
-## Login demo
+## Akun & peran
 
-Buka `/login`, pilih peran, lalu klik Masuk (field sudah terisi; username & password apa pun diterima di mode mock):
+Akun dibuat di backend: `python tools/seed.py demo` (akun contoh untuk pengembangan, password `papscan1`) atau
+`python tools/seed.py admin --username … --name "…"` (admin pertama untuk dipakai sungguhan; akun dokter lalu
+dibuat admin dari menu Pengguna).
 
-- **Dokter**: `rina.lestari` (dr. Rina Lestari)
-- **Admin**: `andi.saputra` (Andi Saputra)
+- **Dokter**: `rina.lestari`, `bayu.w` · **Admin**: `andi.saputra` (akun contoh)
+- Saat `npm run dev`, kolom login terisi otomatis dengan akun contoh.
 
-Sesi disimpan di `localStorage` (`papscan.session`). Halaman dokter dan admin dilindungi sesuai peran.
+Sesi disimpan server dalam cookie HttpOnly (bukan `localStorage`). Setiap peran hanya bisa membuka halaman dan API
+miliknya; akun baru atau yang sandinya direset admin wajib mengganti sandi saat login pertama.
 
 ## Peta halaman
 
@@ -47,10 +59,11 @@ Sesi disimpan di `localStorage` (`papscan.session`). Halaman dokter dan admin di
 
 **Admin**
 - `/admin` dashboard
-- Model: `/admin/model` → `/admin/feedback` (tinjau) → `/admin/model/latih-ulang` → `/admin/model/hasil-uji` (varian gagal: `?hasil=lebih-rendah`) → `/admin/model/aktivasi`
+- Model: `/admin/model` → `/admin/feedback` (tinjau) → `/admin/model/latih-ulang` → `/admin/model/hasil-uji?versi=…` → `/admin/model/aktivasi`
 - `/admin/pengguna`, `/admin/profil` (batas confidence ada di tab Preferensi; `/admin/pengaturan` dialihkan ke sini)
 
-Halaman alur pemeriksaan bisa dibuka langsung; bila belum ada draf, halaman memakai contoh pasien Siti Aminah (RM-00231).
+Halaman alur pemeriksaan butuh pemeriksaan yang sedang berjalan; bila belum ada, halaman kembali ke langkah yang sesuai.
+Pemeriksaan yang belum selesai bisa dilanjutkan setelah refresh atau dari Riwayat.
 
 ## Struktur
 
@@ -62,28 +75,29 @@ src/
   components/landing/ Intro, FeatureShowcase, TrainingVisual, LearningCycle
   components/admin/  ModelPipeline (alur 4 tahap), ConfusionMatrix
   context/           AuthContext (sesi), AppContext (batas keyakinan, draf pemeriksaan, koreksi & status tinjauan, tutorial)
-  lib/               helper jenis sel, gambar, util
-  mocks/             data contoh pasien, pemeriksaan, analisis, admin
-  services/api.ts    satu-satunya pintu ke data (fungsi async mock)
+  lib/               helper jenis sel, gambar, tanggal, nama model, util
+  services/http.ts   fetch ke backend (cookie sesi, pesan error dari server)
+  services/api.ts    satu-satunya pintu ke data (memanggil /api/…)
+  types.ts           bentuk data, sama dengan JSON dari backend
   pages/             public/, dokter/, admin/
 ```
-
-Untuk menghubungkan ke backend nanti, cukup ganti isi fungsi di `src/services/api.ts`; halaman tidak membaca `src/mocks` secara langsung.
 
 ## Aturan domain yang diterapkan
 
 - 5 jenis sel SIPaKMeD. Superficial-Intermediate & Parabasal = **Normal**; Metaplastic, Koilocytotic & Dyskeratotic = **Abnormal**.
 - Pemeriksaan dinyatakan Abnormal bila minimal 1 sel abnormal.
-- Batas keyakinan default **70%** (bisa diubah di Pengaturan); sel di bawahnya ditandai "Perlu ditinjau".
+- Batas keyakinan default **70%** (bisa diubah admin di Pengaturan); sel di bawahnya, atau sel yang ditebak normal tetapi
+  lolos ambang skrining model, ditandai "Perlu ditinjau".
 - Koreksi dokter masuk dataset feedback; latih ulang terbuka setelah **minimal 100 koreksi** terkumpul **dan** sudah ditinjau admin.
 - Versi model baru hanya diaktifkan bila akurasinya lebih tinggi pada test set yang sama.
 
 ## Catatan
 
 - Unduh PDF / Cetak memakai `window.print()`; hanya area laporan yang dicetak (pilih "Simpan sebagai PDF").
-- Upload gambar memvalidasi format (BMP/JPG/PNG), ukuran maks. 20 MB, dan sisi terpanjang minimal 1024 px.
-- Proses analisis, latih ulang, dan hasil uji adalah simulasi.
+- Upload gambar dicek server: format (BMP/JPG/PNG), ukuran maks. 20 MB, dan sisi terpanjang minimal 1024 px.
+- Analisis memakai model aktif di server: tiap kotak sel dipotong dari gambar asli, dijadikan persegi, diubah ke 224×224,
+  lalu diklasifikasi beserta heatmap Grad-CAM.
+- Latih ulang dijalankan di Google Colab (butuh GPU); web menyiapkan dataset koreksi dan menerima bundle versi baru.
 - Layout dioptimalkan untuk lebar 1280–1440 px; di bawah 1024 px sidebar berubah menjadi drawer.
 - Ikon memakai paket `@flaticon/flaticon-uicons` (gaya regular/solid rounded) lewat komponen `<Fi name="..." />`.
 - Animasi pembuka landing muncul sekali per sesi browser (`sessionStorage papscan.introSeen`); hapus kunci itu untuk melihatnya lagi.
-- Untuk mengulang demo alur model admin, hapus `papscan.feedbackCount` dan `papscan.feedbackUsed` dari `localStorage`.

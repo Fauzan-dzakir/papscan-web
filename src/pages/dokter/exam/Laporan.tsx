@@ -1,23 +1,40 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
-import { groupOf } from '../../../lib/cells'
+import { Fi } from '../../../components/ui/Icon'
+import { fmtPct, groupOf } from '../../../lib/cells'
 import { cx } from '../../../lib/cx'
 import { useApp } from '../../../context/AppContext'
-import { useAuth } from '../../../context/AuthContext'
+import { getExam } from '../../../services/api'
+import { errMsg } from '../../../services/http'
+import type { ExamDetail } from '../../../types'
 import { useExamDraft } from './shared'
 import { finalType } from './HasilAnalisis'
 
 export default function Laporan() {
-  const draft = useExamDraft({ demoEvals: true })
-  const { resetExam, activeVersion } = useApp()
-  const { user } = useAuth()
+  const draft = useExamDraft()
+  const { resetExam } = useApp()
   const nav = useNavigate()
-  const p = draft.patient!
-  const { results, evals } = draft
-  const finals = results.map((r) => ({ r, t: finalType(r, evals[r.id]), corrected: evals[r.id]?.kind === 'corrected' }))
+  const [d, setD] = useState<ExamDetail | null>(null)
+  const [error, setError] = useState('')
+
+  // isi laporan diambil dari server (data yang benar-benar tersimpan)
+  useEffect(() => {
+    getExam(draft.examId!)
+      .then(setD)
+      .catch((e) => setError(errMsg(e)))
+  }, [draft.examId])
+
+  const p = d?.patient ?? draft.patient!
+  const results = d?.results ?? draft.results
+  const evals = draft.evals
+  const finals = results.map((r) => {
+    const t = r.finalType ?? finalType(r, evals[r.id])
+    return { r, t, corrected: t !== r.predicted }
+  })
   const abn = finals.filter((f) => groupOf(f.t) === 'Abnormal')
   const isAbn = abn.length > 0
-  const note = draft.note || 'Ditemukan sel koilosit. Rencana tindak lanjut: [diisi dokter].'
+  const note = d?.note ?? draft.note
 
   const print = () => window.print()
 
@@ -25,7 +42,7 @@ export default function Laporan() {
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-card border border-[#D9F08A] bg-primary-soft px-5 py-4">
         <p className="text-[15px] text-primary-dark">
-          <b className="font-semibold">Hasil tersimpan.</b> Pemeriksaan {p.name} berstatus Terverifikasi di riwayat pasien.
+          <b className="font-semibold">Hasil tersimpan.</b> Pemeriksaan {p.name} berstatus {d?.status ?? draft.status ?? 'Terverifikasi'} di riwayat pasien.
         </p>
         <div className="flex gap-2.5">
           <Button className="h-12" onClick={print} title="Pilih 'Simpan sebagai PDF' di dialog cetak">
@@ -47,6 +64,12 @@ export default function Laporan() {
         </div>
       </div>
 
+      {error && (
+        <p role="alert" className="mb-5 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          <Fi name="exclamation" size={13} /> Laporan dari server gagal dimuat: {error}
+        </p>
+      )}
+
       <div className="rounded-card bg-[#E2E8F0]/80 px-4 py-8 sm:px-10">
         <article id="print-area" className="mx-auto max-w-[760px] border border-line bg-white px-8 py-12 text-ink sm:px-14">
           <header className="flex items-start justify-between border-b-2 border-ink pb-4">
@@ -56,7 +79,7 @@ export default function Laporan() {
             </div>
             <div className="text-right text-[14px]">
               <div className="text-ink-2">No. laporan</div>
-              <div className="font-semibold">LP-2026-12-{p.id.slice(-4)}</div>
+              <div className="font-semibold">{d?.reportId ?? draft.reportId ?? '-'}</div>
             </div>
           </header>
 
@@ -65,7 +88,7 @@ export default function Laporan() {
               ['Nama pasien', p.name],
               ['No. rekam medis', p.id],
               ['Usia', `${p.age} tahun`],
-              ['Tanggal pemeriksaan', '3 Desember 2026'],
+              ['Tanggal pemeriksaan', d?.date ?? draft.date],
             ].map(([k, v]) => (
               <div key={k}>
                 <dt className="text-ink-2">{k}</dt>
@@ -106,16 +129,19 @@ export default function Laporan() {
           </table>
 
           <h2 className="mt-6 text-[14px] font-semibold">Catatan dokter</h2>
-          <p className="mt-1 text-[14px]">{note}</p>
+          {(d?.conclusion ?? draft.conclusion) && <p className="mt-1 text-[14px] font-semibold">{d?.conclusion ?? draft.conclusion}</p>}
+          <p className="mt-1 text-[14px]">{note || '-'}</p>
           <p className="mt-5 text-[12px] leading-relaxed text-ink-3">
-            Analisis dibantu model CNN {activeVersion} (akurasi uji 96,0%). Hasil model adalah alat bantu dan telah ditinjau serta diverifikasi oleh dokter pemeriksa.
+            {(d?.modelMode ?? draft.modelMode) === 'demo'
+              ? 'PERHATIAN: analisis dijalankan dalam MODE DEMO (hasil acak, bukan model). Laporan ini tidak boleh dipakai untuk pasien.'
+              : `Analisis dibantu model CNN ${d?.model ?? draft.modelVersion ?? '-'}${d?.modelAccuracy != null ? ` (akurasi uji ${fmtPct(d.modelAccuracy)})` : ''}. Hasil model adalah alat bantu dan telah ditinjau serta diverifikasi oleh dokter pemeriksa.`}
           </p>
 
           <div className="mt-6 flex justify-end">
             <div className="w-[220px] text-center">
               <div className="text-[14px] text-ink-2">Diverifikasi oleh</div>
-              <div className="mt-12 border-t border-ink pt-2 text-[14px] font-semibold">{user?.name ?? 'dr. Rina Lestari'}</div>
-              <div className="text-[12px] text-ink-3">{draft.savedAt ?? '3 Des 2026, 09.31'}</div>
+              <div className="mt-12 border-t border-ink pt-2 text-[14px] font-semibold">{d?.verifiedBy ?? '-'}</div>
+              <div className="text-[12px] text-ink-3">{d?.savedAt ?? draft.savedAt ?? '-'}</div>
             </div>
           </div>
         </article>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/Card'
@@ -7,13 +7,15 @@ import { IconAction, PillAction } from '../../components/ui/Dropdown'
 import { Fi } from '../../components/ui/Icon'
 import { ConfirmDialog, Modal } from '../../components/ui/Overlay'
 import { Toast } from '../../components/ui/Misc'
-import { ConfusionMatrix, MIN_FEEDBACK, ModelPipeline, useModelFlow } from '../../components/admin/ModelFlow'
+import { ConfusionMatrix, ModelPipeline, useModelFlow } from '../../components/admin/ModelFlow'
 import { cx } from '../../lib/cx'
 import { fmtPct } from '../../lib/cells'
+import { modelLabel } from '../../lib/model'
 import { useToast } from '../../lib/useToast'
 import { useApp } from '../../context/AppContext'
-import { getModelVersions, getTestResult, setModelVersions, startRetraining } from '../../services/api'
-import type { ModelVersion } from '../../types'
+import { activateModel, getModelVersions, getRetrainJobs, getTestResult, startRetraining, syncModelVersions, uploadModel } from '../../services/api'
+import { errMsg } from '../../services/http'
+import type { ModelVersion, RetrainJob, TestResult } from '../../types'
 
 export const AdminBadge = () => (
   <Badge tone="violet" size="sm" className="gap-1 px-2.5 text-[13px]">
@@ -21,54 +23,135 @@ export const AdminBadge = () => (
   </Badge>
 )
 
-type Matrix = Awaited<ReturnType<typeof getTestResult>>['matrix']
-
 export default function ManajemenModel() {
-  const { threshold, setActiveVersion } = useApp()
+  const { threshold, model, feedback, refreshModel, refreshFeedback } = useApp()
   const flow = useModelFlow()
   const [versions, setVersions] = useState<ModelVersion[]>([])
-  const [matrixOf, setMatrixOf] = useState<{ v: ModelVersion; m: Matrix } | null>(null)
+  const [jobs, setJobs] = useState<RetrainJob[]>([])
+  const [matrixOf, setMatrixOf] = useState<{ v: ModelVersion; r: TestResult | null; err?: string } | null>(null)
   const [restoreOf, setRestoreOf] = useState<ModelVersion | null>(null)
   const [busy, setBusy] = useState(false)
+  const [actErr, setActErr] = useState('')
+  const [error, setError] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
   const toast = useToast()
 
-  useEffect(() => {
-    getModelVersions().then(setVersions)
+  const load = useCallback(() => {
+    getModelVersions()
+      .then(setVersions)
+      .catch((e) => setError(errMsg(e)))
+    getRetrainJobs()
+      .then(setJobs)
+      .catch(() => undefined)
   }, [])
 
+  useEffect(() => {
+    load()
+    refreshFeedback()
+  }, [load, refreshFeedback])
+
   const active = versions.find((v) => v.status === 'Aktif')
+  const candidate = versions.find((v) => v.status === 'Kandidat')
+  const waiting = jobs.find((j) => j.status === 'menunggu_model')
   const best = Math.max(0, ...versions.map((v) => v.accuracy))
+  const lo = Math.min(94, ...versions.map((v) => Math.floor(v.accuracy) - 1))
+  const hi = Math.max(97, ...versions.map((v) => Math.ceil(v.accuracy)))
+  // tahap alur: kandidat menunggu keputusan → uji; job menunggu model → latih ulang di Colab
+  const step = candidate ? 3 : waiting ? 2 : flow.step
 
   const openMatrix = async (v: ModelVersion) => {
-    // contoh: versi dengan akurasi ≥ 96 memakai matriks "lebih baik"
-    const r = await getTestResult(v.accuracy >= 96 ? 'better' : 'worse')
-    setMatrixOf({ v, m: r.matrix })
+    setMatrixOf({ v, r: null })
+    try {
+      setMatrixOf({ v, r: await getTestResult(v.version) })
+    } catch (e) {
+      setMatrixOf({ v, r: null, err: errMsg(e) })
+    }
   }
 
   const restore = async () => {
     if (!restoreOf) return
     setBusy(true)
-    await new Promise((r) => setTimeout(r, 600))
-    const v = restoreOf.version
-    const next = versions.map((x) => ({ ...x, status: x.version === v ? 'Aktif' : x.status === 'Aktif' ? 'Diarsipkan' : x.status })) as ModelVersion[]
-    setVersions(next)
-    setModelVersions(next)
-    setActiveVersion(v)
-    setBusy(false)
-    setRestoreOf(null)
-    toast.fire(`${v} sekarang menjadi model aktif`)
+    setActErr('')
+    try {
+      const v = restoreOf.version
+      await activateModel(v, true)
+      setVersions(await getModelVersions())
+      await refreshModel()
+      setRestoreOf(null)
+      toast.fire(`${v} sekarang menjadi model aktif`)
+    } catch (e) {
+      setActErr(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const retrain = async () => {
-    await startRetraining()
-    nav('/admin/model/latih-ulang')
+    setBusy(true)
+    setError('')
+    try {
+      await startRetraining()
+      await refreshFeedback()
+      nav('/admin/model/latih-ulang')
+    } catch (e) {
+      setError(errMsg(e))
+      setBusy(false)
+    }
+  }
+
+  /** Bundle .zip dari tools/import_model.py --zip; versi baru masuk sebagai Kandidat. */
+  const upload = async (file: File) => {
+    setUploading(true)
+    setError('')
+    try {
+      const v = await uploadModel(file)
+      load()
+      toast.fire(`${v.version} diunggah sebagai kandidat`)
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  /** Daftarkan bundle yang disalin manual ke folder backend/models/. */
+  const sync = async () => {
+    setError('')
+    try {
+      setVersions(await syncModelVersions())
+      await refreshModel()
+      toast.fire('Folder model disinkronkan')
+    } catch (e) {
+      setError(errMsg(e))
+    }
   }
 
   // ajakan utama sesuai tahap alur
-  const cta =
-    flow.step === 0
-      ? { title: `Kumpulkan ${flow.need} koreksi lagi`, desc: `Latih ulang baru bisa dijalankan setelah ${MIN_FEEDBACK} koreksi dokter terkumpul, agar model tidak belajar dari data yang terlalu sedikit.`, btn: null }
+  const cta = candidate
+    ? {
+        title: `Uji & putuskan ${candidate.version}`,
+        desc: `${candidate.version} sudah diunggah (akurasi ${fmtPct(candidate.accuracy)}). Bandingkan dengan model aktif, lalu aktifkan atau tolak.`,
+        btn: (
+          <ButtonLink to={`/admin/model/hasil-uji?versi=${encodeURIComponent(candidate.version)}`} className="h-12 gap-2">
+            <Fi name="chart-histogram" size={15} /> Lihat hasil uji
+          </ButtonLink>
+        ),
+      }
+    : waiting
+      ? {
+          title: 'Latih ulang di Colab',
+          desc: `Dataset ${waiting.jobId} (${waiting.count} koreksi) sudah dibuat. Latih ulang di Colab, lalu unggah bundle versi baru di halaman ini.`,
+          btn: (
+            <ButtonLink to="/admin/model/latih-ulang" className="h-12 gap-2">
+              <Fi name="brain" size={15} /> Lanjutkan latih ulang
+            </ButtonLink>
+          ),
+        }
+      : flow.step === 0
+      ? { title: `Kumpulkan ${flow.need} koreksi lagi`, desc: `Latih ulang baru bisa dijalankan setelah ${flow.min} koreksi dokter terkumpul, agar model tidak belajar dari data yang terlalu sedikit.`, btn: null }
       : flow.step === 1
         ? {
             title: 'Tinjau data feedback',
@@ -81,9 +164,9 @@ export default function ManajemenModel() {
           }
         : {
             title: 'Siap latih ulang',
-            desc: `${flow.feedbackUsed} koreksi lolos tinjauan dan akan dipakai bersama dataset SIPaKMeD untuk membuat versi baru.`,
+            desc: `${flow.feedbackUsed} koreksi lolos tinjauan. Server mengemasnya menjadi dataset feedback untuk dilatih di Colab bersama data latih asli.`,
             btn: (
-              <Button className="h-12 gap-2" onClick={retrain}>
+              <Button className="h-12 gap-2" onClick={retrain} disabled={busy}>
                 <Fi name="play" size={15} /> Mulai latih ulang
               </Button>
             ),
@@ -101,6 +184,11 @@ export default function ManajemenModel() {
           </PillAction>
         }
       />
+      {error && (
+        <p role="alert" className="mb-5 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          <Fi name="exclamation" size={13} /> {error}
+        </p>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[1fr_440px]">
         {/* ===== Model aktif ===== */}
@@ -118,7 +206,7 @@ export default function ManajemenModel() {
               </div>
               <div className="mt-3 flex items-baseline gap-3">
                 <span className="text-[52px] font-bold leading-none tracking-title text-lime">{active?.version ?? '—'}</span>
-                <span className="text-[15px] text-white/70">CNN VGG-19 · input 80×80</span>
+                <span className="text-[15px] text-white/70">{model?.mode === 'model' ? modelLabel(model) : (active?.modelName ?? 'Model belum dimuat')} · input 224×224</span>
               </div>
               <div className="mt-1 text-[14px] text-white/60">{active?.data}</div>
             </div>
@@ -126,8 +214,8 @@ export default function ManajemenModel() {
           </div>
           <div className="relative mt-6 grid grid-cols-2 gap-2.5 md:grid-cols-4">
             {[
-              ['calendar', 'Aktif sejak', active?.trainedAt ?? '—'],
-              ['database', 'Data uji', '810 sel'],
+              ['calendar', 'Aktif sejak', active?.activatedAt ?? '—'],
+              ['database', 'Data uji', active?.nTest ? `${active.nTest} sel` : '—'],
               ['settings-sliders', 'Threshold', `${threshold}%`],
               ['layers', 'Versi tersimpan', `${versions.length} versi`],
             ].map(([ic, k, v]) => (
@@ -150,7 +238,7 @@ export default function ManajemenModel() {
               </span>
               <div>
                 <h2 className="card-title">Koreksi dokter</h2>
-                <div className="text-[13px] text-ink-3">Bahan latih ulang sejak {active?.version ?? 'v1.2'}</div>
+                <div className="text-[13px] text-ink-3">Antrean untuk latih ulang berikutnya</div>
               </div>
             </div>
             {flow.enough ? (
@@ -173,19 +261,19 @@ export default function ManajemenModel() {
             <div className="h-3 overflow-hidden rounded-pill bg-[#EEF0F4]">
               <div
                 className={cx('h-full rounded-pill transition-[width] duration-700', flow.enough ? 'bg-[linear-gradient(90deg,#2F5BEA,#C6F135)]' : 'bg-primary')}
-                style={{ width: `${Math.min(100, (flow.feedbackCount / (MIN_FEEDBACK * 1.25)) * 100)}%` }}
+                style={{ width: `${Math.min(100, (flow.feedbackCount / (flow.min * 1.25)) * 100)}%` }}
               />
             </div>
             <span className="absolute -top-1 bottom-[-4px] w-[2px] rounded bg-ink" style={{ left: '80%' }} />
             <span className="absolute top-[18px] -translate-x-1/2 whitespace-nowrap text-[11.5px] font-semibold text-ink-2" style={{ left: '80%' }}>
-              min. {MIN_FEEDBACK}
+              min. {flow.min}
             </span>
           </div>
 
           <dl className="mt-8 grid grid-cols-3 gap-2 text-center">
-            <MiniCount label="Dipakai" value={flow.feedbackUsed ?? '—'} tone="text-primary" />
-            <MiniCount label="Dibuang" value={flow.feedbackUsed !== null ? flow.feedbackCount - flow.feedbackUsed : '—'} tone="text-abnormal-strong" />
-            <MiniCount label="Belum ditinjau" value={flow.reviewed ? 0 : flow.feedbackCount} tone="text-ink" />
+            <MiniCount label="Dipakai" value={feedback?.used ?? '—'} tone="text-primary" />
+            <MiniCount label="Dibuang" value={feedback?.discarded ?? '—'} tone="text-abnormal-strong" />
+            <MiniCount label="Belum ditinjau" value={feedback?.unreviewed ?? '—'} tone="text-ink" />
           </dl>
 
           <PillAction to="/admin/feedback" icon="eye" tone="neutral" className="mt-auto self-start" iconRight="arrow-small-right">
@@ -202,16 +290,16 @@ export default function ManajemenModel() {
             <p className="text-[14px] text-ink-2">Model diperbarui lewat 4 tahap. Versi baru hanya aktif bila lebih akurat pada test set yang sama.</p>
           </div>
         </div>
-        <ModelPipeline current={flow.step} className="mt-6" />
+        <ModelPipeline current={step} className="mt-6" />
         <div
           className={cx(
             'mt-6 flex flex-wrap items-center justify-between gap-4 rounded-[20px] border p-4 pl-5',
-            flow.step === 0 ? 'border-line bg-surface' : 'border-[#DCE4FD] bg-[linear-gradient(90deg,#EEF2FF,#F7F9FF)]',
+            step === 0 ? 'border-line bg-surface' : 'border-[#DCE4FD] bg-[linear-gradient(90deg,#EEF2FF,#F7F9FF)]',
           )}
         >
           <div className="flex items-center gap-3.5">
-            <span className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-[14px]', flow.step === 0 ? 'bg-white text-ink-3' : 'bg-primary text-white')}>
-              <Fi name={flow.step === 0 ? 'hourglass-end' : flow.step === 1 ? 'list-check' : 'brain'} size={18} />
+            <span className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-[14px]', step === 0 ? 'bg-white text-ink-3' : 'bg-primary text-white')}>
+              <Fi name={step === 0 ? 'hourglass-end' : step === 1 ? 'list-check' : step === 2 ? 'brain' : 'chart-histogram'} size={18} />
             </span>
             <div>
               <div className="text-[15px] font-semibold text-ink">
@@ -231,13 +319,33 @@ export default function ManajemenModel() {
       {/* ===== Riwayat versi ===== */}
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_360px]">
         <section className="card p-6">
-          <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-[13px] bg-primary-soft text-primary">
-              <Fi name="time-past" size={17} />
-            </span>
-            <div>
-              <h2 className="card-title">Riwayat versi model</h2>
-              <p className="text-[13px] text-ink-3">Versi lama bisa diaktifkan kembali bila diperlukan.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-[13px] bg-primary-soft text-primary">
+                <Fi name="time-past" size={17} />
+              </span>
+              <div>
+                <h2 className="card-title">Riwayat versi model</h2>
+                <p className="text-[13px] text-ink-3">Versi lama bisa diaktifkan kembali bila diperlukan.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <PillAction icon="refresh" tone="neutral" onClick={sync} disabled={uploading}>
+                Sinkronkan folder
+              </PillAction>
+              <PillAction icon={uploading ? 'spinner' : 'upload'} onClick={() => fileRef.current?.click()} disabled={uploading}>
+                {uploading ? 'Mengunggah…' : 'Unggah bundle (.zip)'}
+              </PillAction>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) upload(f)
+                }}
+              />
             </div>
           </div>
           <div className="mt-4 overflow-x-auto">
@@ -253,6 +361,13 @@ export default function ManajemenModel() {
                 </tr>
               </thead>
               <tbody>
+                {versions.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-ink-3">
+                      Belum ada versi model. Unggah bundle .zip dari Colab.
+                    </td>
+                  </tr>
+                )}
                 {versions.map((v) => (
                   <tr key={v.version} className={cx(v.status === 'Aktif' && 'bg-lime-soft/50')}>
                     <td>
@@ -262,7 +377,7 @@ export default function ManajemenModel() {
                     <td className="text-ink-2">{v.data}</td>
                     <td className="font-semibold">{fmtPct(v.accuracy)}</td>
                     <td>
-                      <StatusBadge status={v.status} label={v.status === 'Ditolak' ? 'Ditolak' : v.status} />
+                      <StatusBadge status={v.status} />
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-2">
@@ -272,11 +387,21 @@ export default function ManajemenModel() {
                             <Fi name="badge-check" size={14} /> Dipakai
                           </span>
                         ) : v.status === 'Diarsipkan' ? (
-                          <PillAction icon="refresh" onClick={() => setRestoreOf(v)}>
+                          <PillAction
+                            icon="refresh"
+                            onClick={() => {
+                              setActErr('')
+                              setRestoreOf(v)
+                            }}
+                          >
                             Aktifkan
                           </PillAction>
+                        ) : v.status === 'Kandidat' ? (
+                          <PillAction to={`/admin/model/hasil-uji?versi=${encodeURIComponent(v.version)}`} icon="chart-histogram">
+                            Hasil uji
+                          </PillAction>
                         ) : (
-                          <span className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-3 text-[13px] text-ink-4" title="Akurasi lebih rendah dari model aktif saat diuji">
+                          <span className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-3 text-[13px] text-ink-4" title="Versi ini sudah ditolak">
                             <Fi name="ban" size={13} /> Tidak bisa
                           </span>
                         )}
@@ -291,12 +416,14 @@ export default function ManajemenModel() {
 
         <section className="card p-6">
           <h2 className="card-title">Perbandingan akurasi</h2>
-          <p className="text-[13px] text-ink-3">Test set 810 sel · skala 94–97%</p>
+          <p className="text-[13px] text-ink-3">
+            Test set {active?.nTest ?? '—'} sel · skala {lo}–{hi}%
+          </p>
           <div className="mt-5 space-y-4">
             {[...versions]
-              .sort((a, b) => a.version.localeCompare(b.version))
+              .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))
               .map((v) => {
-                const w = ((v.accuracy - 94) / 3) * 100
+                const w = ((v.accuracy - lo) / (hi - lo)) * 100
                 return (
                   <div key={v.version}>
                     <div className="flex items-center justify-between text-[13.5px]">
@@ -308,7 +435,10 @@ export default function ManajemenModel() {
                     </div>
                     <div className="mt-1.5 h-2.5 overflow-hidden rounded-pill bg-[#EEF0F4]">
                       <div
-                        className={cx('h-full origin-left animate-[grow_.9s_ease-out_both] rounded-pill', v.status === 'Aktif' ? 'bg-primary' : v.status === 'Ditolak' ? 'bg-abnormal-bar/70' : 'bg-ink-4')}
+                        className={cx(
+                          'h-full origin-left animate-[grow_.9s_ease-out_both] rounded-pill',
+                          v.status === 'Aktif' ? 'bg-primary' : v.status === 'Kandidat' ? 'bg-lime' : v.status === 'Ditolak' ? 'bg-abnormal-bar/70' : 'bg-ink-4',
+                        )}
                         style={{ width: `${Math.max(4, Math.min(100, w))}%` }}
                       />
                     </div>
@@ -317,14 +447,30 @@ export default function ManajemenModel() {
               })}
           </div>
           <p className="mt-5 rounded-[14px] bg-surface px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ink-3">
-            Versi berstatus <b className="text-ink-2">Ditolak</b> akurasinya lebih rendah dari model aktif saat diuji, jadi tidak pernah dipakai.
+            Versi <b className="text-ink-2">Kandidat</b> menunggu keputusan admin di halaman Hasil Uji. Versi <b className="text-ink-2">Ditolak</b> tidak lolos uji atau ditolak admin, jadi tidak pernah dipakai.
           </p>
         </section>
       </div>
 
       {/* ===== Popup ===== */}
-      <Modal open={!!matrixOf} onClose={() => setMatrixOf(null)} size="lg" icon="apps" title={`Confusion matrix ${matrixOf?.v.version ?? ''}`} sub={`Akurasi ${matrixOf ? fmtPct(matrixOf.v.accuracy) : ''} pada test set 810 sel. Baris = jenis sel sebenarnya, kolom = tebakan model.`}>
-        {matrixOf && <ConfusionMatrix matrix={matrixOf.m} />}
+      <Modal
+        open={!!matrixOf}
+        onClose={() => setMatrixOf(null)}
+        size="lg"
+        icon="apps"
+        title={`Confusion matrix ${matrixOf?.v.version ?? ''}`}
+        sub={`Akurasi ${matrixOf ? fmtPct(matrixOf.v.accuracy) : ''} pada test set ${matrixOf?.r?.nTest ?? matrixOf?.v.nTest ?? '—'} sel. Baris = jenis sel sebenarnya, kolom = tebakan model.`}
+      >
+        {matrixOf &&
+          (matrixOf.err ? (
+            <p className="text-[14px] text-danger-fg">{matrixOf.err}</p>
+          ) : !matrixOf.r ? (
+            <p className="text-[14px] text-ink-3">Memuat…</p>
+          ) : matrixOf.r.matrix ? (
+            <ConfusionMatrix matrix={matrixOf.r.matrix} classes={matrixOf.r.classes} />
+          ) : (
+            <p className="text-[14px] text-ink-3">Confusion matrix tidak tersedia di bundle ini.</p>
+          ))}
       </Modal>
 
       <ConfirmDialog
@@ -371,6 +517,7 @@ export default function ManajemenModel() {
             </ul>
           </div>
         )}
+        {actErr && <p className="mt-3 text-[13px] text-danger-fg">{actErr}</p>}
       </ConfirmDialog>
       <Toast show={toast.show}>{toast.msg}</Toast>
     </>

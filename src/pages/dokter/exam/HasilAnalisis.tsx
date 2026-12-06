@@ -9,19 +9,23 @@ import { ConfirmDialog, Modal, SuccessDialog } from '../../../components/ui/Over
 import { cx } from '../../../lib/cx'
 import { CELL_TYPES, groupOf } from '../../../lib/cells'
 import { useApp } from '../../../context/AppContext'
-import { saveCorrection } from '../../../services/api'
+import { evaluateCell } from '../../../services/api'
+import { errMsg } from '../../../services/http'
 import type { CellResult, CellType, Evaluation } from '../../../types'
-import { useExamDraft } from './shared'
+import { EXAM_PATH, useExamDraft } from './shared'
 
 export function finalType(r: CellResult, ev?: Evaluation): CellType {
   return ev?.kind === 'corrected' ? ev.to : r.predicted
 }
 
+/** Sel yang perlu ditinjau: keyakinan di bawah batas, atau lolos ambang skrining walau tebakannya normal. */
+export const needsLook = (r: CellResult, threshold: number) => (r.lowConfidence ?? r.confidence < threshold) || !!r.flagged
+
 export function SummaryBanner({ results, evals, threshold, compact }: { results: CellResult[]; evals: Record<number, Evaluation>; threshold: number; compact?: boolean }) {
   const finals = results.map((r) => finalType(r, evals[r.id]))
   const abn = finals.filter((t) => groupOf(t) === 'Abnormal')
   const types = Array.from(new Set(abn))
-  const low = results.filter((r) => r.confidence < threshold && !evals[r.id]).length
+  const low = results.filter((r) => needsLook(r, threshold) && !evals[r.id]).length
   const corrections = results.filter((r) => evals[r.id]?.kind === 'corrected')
   const done = results.filter((r) => evals[r.id]).length
   const isAbn = abn.length > 0
@@ -101,13 +105,14 @@ const AUTO_MS = 3200
 
 export default function HasilAnalisis() {
   const draft = useExamDraft()
-  const { setExam, threshold, showHeatmapDefault } = useApp()
+  const { setExam, threshold, showHeatmapDefault, refreshReviewCount } = useApp()
   const nav = useNavigate()
   const p = draft.patient!
+  const examId = draft.examId!
   const results = draft.results
   const [evals, setEvals] = useState<Record<number, Evaluation>>(draft.evals)
   const [sel, setSel] = useState<number>(() => {
-    const low = [...results].filter((r) => r.confidence < threshold).sort((a, b) => a.confidence - b.confidence)[0]
+    const low = [...results].filter((r) => needsLook(r, threshold) && !draft.evals[r.id]).sort((a, b) => a.confidence - b.confidence)[0]
     return (low ?? results[0]).id
   })
   const [heat, setHeat] = useState(showHeatmapDefault)
@@ -116,6 +121,7 @@ export default function HasilAnalisis() {
   const [askFinish, setAskFinish] = useState(false)
   const [done, setDone] = useState<Done | null>(null)
   const [saving, setSaving] = useState(false)
+  const [saveErr, setSaveErr] = useState('')
   const r = results.find((x) => x.id === sel) ?? results[0]
   const ev = evals[r.id]
   const [corrTo, setCorrTo] = useState<CellType>('Metaplastic')
@@ -125,14 +131,22 @@ export default function HasilAnalisis() {
   const secondOf = (c: CellResult) => (Object.entries(c.probs) as [CellType, number][]).filter(([t]) => t !== c.predicted).sort((a, b) => b[1] - a[1])[0][0]
 
   const openCorrect = () => {
+    setSaveErr('')
     setCorrTo(ev?.kind === 'corrected' ? ev.to : secondOf(r))
     setNote(ev?.kind === 'corrected' ? ev.note : '')
     setCorrecting(true)
   }
 
-  const persist = (next: Record<number, Evaluation>) => {
+  /** Simpan evaluasi satu sel ke server, lalu perbarui draf dengan data sel & status pemeriksaan terbaru. */
+  const persist = async (cell: number, ev: Evaluation) => {
+    const res = await evaluateCell(examId, cell, ev)
+    const next = { ...evals }
+    if (ev.kind === 'pending') delete next[cell]
+    else next[cell] = ev
     setEvals(next)
-    setExam((d) => ({ ...d, patient: p, results, picked: draft.picked, evals: next }))
+    setExam((d) => ({ ...d, evals: next, status: res.examStatus, results: d.results.map((x) => (x.id === cell ? res.cell : x)) }))
+    refreshReviewCount()
+    return next
   }
 
   const nextPending = (next: Record<number, Evaluation>) => {
@@ -141,28 +155,36 @@ export default function HasilAnalisis() {
     return order.find((x) => !next[x.id])?.id
   }
 
-  const finishNav = (e = evals) => {
-    setExam((d) => ({ ...d, patient: p, results, picked: draft.picked, evals: e }))
-    nav('/dokter/pemeriksaan-baru/finalisasi')
-  }
+  const finishNav = () => nav(EXAM_PATH.finalize)
 
-  const agree = () => {
+  const agree = async () => {
     const prev = evals[r.id]
-    const next = { ...evals, [r.id]: { kind: 'agree' } as Evaluation }
-    persist(next)
-    setAskAgree(false)
-    setDone({ kind: 'agree', cell: r.id, from: r.predicted, prev, nextId: nextPending(next) })
+    setSaving(true)
+    setSaveErr('')
+    try {
+      const next = await persist(r.id, { kind: 'agree' })
+      setAskAgree(false)
+      setDone({ kind: 'agree', cell: r.id, from: r.predicted, prev, nextId: nextPending(next) })
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const saveCorr = async () => {
-    setSaving(true)
-    await saveCorrection({ examId: 'PS-2026-0412', cell: r.id, from: r.predicted, to: corrTo, note })
     const prev = evals[r.id]
-    const next = { ...evals, [r.id]: { kind: 'corrected', to: corrTo, note } as Evaluation }
-    persist(next)
-    setSaving(false)
-    setCorrecting(false)
-    setDone({ kind: 'corrected', cell: r.id, from: r.predicted, to: corrTo, prev, nextId: nextPending(next) })
+    setSaving(true)
+    setSaveErr('')
+    try {
+      const next = await persist(r.id, { kind: 'corrected', to: corrTo, note: note.trim() })
+      setCorrecting(false)
+      setDone({ kind: 'corrected', cell: r.id, from: r.predicted, to: corrTo, prev, nextId: nextPending(next) })
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    } finally {
+      setSaving(false)
+    }
   }
 
   // popup sukses → otomatis pindah ke sel berikutnya / halaman finalisasi
@@ -181,21 +203,25 @@ export default function HasilAnalisis() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done])
 
-  const undo = () => {
+  const undo = async () => {
     window.clearTimeout(timer.current)
     if (!done) return
-    const next = { ...evals }
-    if (done.prev) next[done.cell] = done.prev
-    else delete next[done.cell]
-    persist(next)
+    const d = done
     setDone(null)
+    try {
+      await persist(d.cell, d.prev ?? { kind: 'pending' })
+      setSel(d.cell)
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    }
   }
 
   const pendingCount = results.filter((x) => !evals[x.id]).length
   const grp = groupOf(r.predicted)
-  const low = r.confidence < threshold
+  const low = r.lowConfidence ?? r.confidence < threshold
   const idx = results.findIndex((x) => x.id === r.id)
-  const loc = draft.picked.find((c) => c.id === r.id)
+  const loc = r.field ? { field: r.field, x: r.x ?? 50, y: r.y ?? 50, size: r.size ?? 10 } : undefined
+  const validFiles = draft.files.filter((f) => f.status === 'Valid')
   const locFile = loc ? draft.files.find((f) => f.id === loc.field) : undefined
 
   return (
@@ -203,7 +229,7 @@ export default function HasilAnalisis() {
       <PageHeader
         eyebrow={
           <span className="inline-flex items-center gap-1.5">
-            <Fi name="user" size={12} /> {p.name} · {p.id} · 3 Des 2026, 09.12
+            <Fi name="user" size={12} /> {p.name} · {p.id} · {draft.analyzedAt ?? draft.date}
           </span>
         }
         title="Hasil Analisis"
@@ -221,6 +247,11 @@ export default function HasilAnalisis() {
       />
 
       <SummaryBanner results={results} evals={evals} threshold={threshold} />
+      {saveErr && (
+        <p role="alert" className="mt-4 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          <Fi name="exclamation" size={13} /> Gagal menyimpan evaluasi: {saveErr}
+        </p>
+      )}
 
       {/* pemilih sel */}
       <Card className="mt-5 p-5">
@@ -243,8 +274,8 @@ export default function HasilAnalisis() {
             const e = evals[c.id]
             const active = c.id === sel
             const fg = groupOf(finalType(c, e))
-            const lowC = c.confidence < threshold
-            const st = e?.kind === 'agree' ? { i: 'check', c: 'bg-[#16A34A]' } : e?.kind === 'corrected' ? { i: 'pencil', c: 'bg-[#7C3AED]' } : lowC ? { i: 'exclamation', c: 'bg-warn-bar' } : null
+            const lowC = c.lowConfidence ?? c.confidence < threshold
+            const st = e?.kind === 'agree' ? { i: 'check', c: 'bg-[#16A34A]' } : e?.kind === 'corrected' ? { i: 'pencil', c: 'bg-[#7C3AED]' } : needsLook(c, threshold) ? { i: 'exclamation', c: 'bg-warn-bar' } : null
             return (
               <button
                 key={c.id}
@@ -301,12 +332,17 @@ export default function HasilAnalisis() {
           </div>
           <div className="relative mt-4 aspect-square overflow-hidden rounded-[18px] bg-surface">
             <img src={r.img} alt={`Crop sel ${r.id}`} className="absolute inset-0 h-full w-full object-cover" />
-            <div
-              className={cx('absolute inset-0 transition-opacity duration-500', heat ? 'opacity-100' : 'opacity-0')}
-              style={{
-                background: `radial-gradient(circle at ${r.heat.x}% ${r.heat.y}%, rgba(240,90,20,.62) 0%, rgba(240,90,20,.55) ${r.heat.r * 0.72}%, rgba(245,200,40,.42) ${r.heat.r * 0.76}%, rgba(245,200,40,.36) ${r.heat.r}%, rgba(245,200,40,0) ${r.heat.r * 1.04}%)`,
-              }}
-            />
+            {r.heatmap ? (
+              // PNG Grad-CAM dari server, bingkai 224×224 yang sama dengan gambar sel
+              <img src={r.heatmap} alt="" className={cx('absolute inset-0 h-full w-full transition-opacity duration-500', heat ? 'opacity-100' : 'opacity-0')} />
+            ) : (
+              <div
+                className={cx('absolute inset-0 transition-opacity duration-500', heat ? 'opacity-100' : 'opacity-0')}
+                style={{
+                  background: `radial-gradient(circle at ${r.heat.x}% ${r.heat.y}%, rgba(240,90,20,.62) 0%, rgba(240,90,20,.55) ${r.heat.r * 0.72}%, rgba(245,200,40,.42) ${r.heat.r * 0.76}%, rgba(245,200,40,.36) ${r.heat.r}%, rgba(245,200,40,0) ${r.heat.r * 1.04}%)`,
+                }}
+              />
+            )}
             <div className="absolute inset-x-3 bottom-3 flex items-center justify-between">
               <button
                 aria-label="Sel sebelumnya"
@@ -316,7 +352,7 @@ export default function HasilAnalisis() {
               >
                 <Fi name="angle-small-left" />
               </button>
-              <span className="rounded-pill bg-ink/70 px-3 py-1 text-[12px] text-white backdrop-blur">80 × 80 px</span>
+              <span className="rounded-pill bg-ink/70 px-3 py-1 text-[12px] text-white backdrop-blur">224 × 224 px</span>
               <button
                 aria-label="Sel berikutnya"
                 disabled={idx === results.length - 1}
@@ -344,7 +380,7 @@ export default function HasilAnalisis() {
                 <div className="min-w-0 text-[13px] leading-snug">
                   <div className="font-semibold text-ink">Lokasi di lapang pandang</div>
                   <div className="text-ink-3">
-                    {locFile.name} · LP {draft.files.filter((f) => f.status === 'Valid').findIndex((f) => f.id === loc.field) + 1}
+                    {locFile.name} · LP {validFiles.findIndex((f) => f.id === loc.field) + 1}
                   </div>
                 </div>
               </div>
@@ -366,6 +402,11 @@ export default function HasilAnalisis() {
             {low && !ev && (
               <div className="mt-4 flex items-start gap-2.5 rounded-[14px] bg-warn-bg/70 px-3.5 py-2.5 text-[13px] text-warn-fg">
                 <Fi name="info" size={14} className="mt-[2px]" /> Keyakinan di bawah batas {threshold}%. Tentukan jenis sel ini sendiri sebelum melanjutkan.
+              </div>
+            )}
+            {r.flagged && !ev && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-[14px] bg-[#FFF4EA] px-3.5 py-2.5 text-[13px] text-abnormal-fg">
+                <Fi name="triangle-warning" size={14} className="mt-[2px]" /> Tebakan model normal, tetapi peluang abnormal {r.pAbnormal ?? '-'}% melewati ambang skrining. Periksa sel ini dengan teliti.
               </div>
             )}
             <h3 className="mt-5 flex items-center gap-2 text-[15px] font-semibold text-ink">
@@ -409,7 +450,14 @@ export default function HasilAnalisis() {
                 )}
               </div>
               <div className="flex flex-wrap gap-2.5">
-                <Button variant={ev?.kind === 'agree' ? 'primary' : 'outline-primary'} className="h-12" onClick={() => setAskAgree(true)}>
+                <Button
+                  variant={ev?.kind === 'agree' ? 'primary' : 'outline-primary'}
+                  className="h-12"
+                  onClick={() => {
+                    setSaveErr('')
+                    setAskAgree(true)
+                  }}
+                >
                   <Fi name="check" size={14} /> Setuju, verifikasi
                 </Button>
                 <Button variant={ev?.kind === 'corrected' ? 'danger' : 'outline-danger'} className="h-12" onClick={openCorrect}>
@@ -426,6 +474,7 @@ export default function HasilAnalisis() {
         open={askAgree}
         onClose={() => setAskAgree(false)}
         onConfirm={agree}
+        busy={saving}
         icon="badge-check"
         tone="primary"
         title={`Verifikasi Sel ${r.id}?`}
@@ -444,6 +493,11 @@ export default function HasilAnalisis() {
             </div>
           </div>
         </div>
+        {saveErr && (
+          <p role="alert" className="mt-3 flex items-center gap-1.5 text-[13px] text-danger-fg">
+            <Fi name="exclamation" size={12} /> {saveErr}
+          </p>
+        )}
       </ConfirmDialog>
 
       {/* popup koreksi */}
@@ -461,9 +515,15 @@ export default function HasilAnalisis() {
         }
         footer={
           <>
-            <span className="mr-auto hidden items-center gap-1.5 text-[12px] text-ink-3 sm:inline-flex">
-              <Fi name="database" size={12} /> Masuk ke dataset feedback untuk latih ulang
-            </span>
+            {saveErr ? (
+              <span role="alert" className="mr-auto inline-flex items-center gap-1.5 text-[12px] text-danger-fg">
+                <Fi name="exclamation" size={12} /> {saveErr}
+              </span>
+            ) : (
+              <span className="mr-auto hidden items-center gap-1.5 text-[12px] text-ink-3 sm:inline-flex">
+                <Fi name="database" size={12} /> Masuk ke dataset feedback untuk latih ulang
+              </span>
+            )}
             <Button variant="outline" onClick={() => setCorrecting(false)} disabled={saving}>
               Batal
             </Button>
@@ -476,7 +536,7 @@ export default function HasilAnalisis() {
         <div className="grid gap-5 md:grid-cols-[150px_1fr]">
           <div>
             <img src={r.img} alt="" className="aspect-square w-full rounded-[16px] object-cover" />
-            <div className="mt-2 text-center text-[12px] text-ink-3">Sel {r.id} · 80×80</div>
+            <div className="mt-2 text-center text-[12px] text-ink-3">Sel {r.id} · 224×224</div>
           </div>
           <div>
             <div className="label">Jenis sel yang benar</div>

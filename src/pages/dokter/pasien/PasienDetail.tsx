@@ -5,33 +5,50 @@ import { Card, PageHeader } from '../../../components/ui/Card'
 import { ResultBadge, StatusBadge } from '../../../components/ui/Badge'
 import { Crumbs } from '../../../components/ui/Misc'
 import { IconAction } from '../../../components/ui/Dropdown'
-import { getExamsByPatient, getPatient } from '../../../services/api'
-import { useApp } from '../../../context/AppContext'
+import { createExam, getExamsByPatient, getPatient } from '../../../services/api'
+import { errMsg } from '../../../services/http'
+import { EXAM_PATH } from '../exam/shared'
+import { emptyExam, useApp } from '../../../context/AppContext'
 import type { ExamRecord, Patient } from '../../../types'
 
 export default function PasienDetail() {
   const { id = '' } = useParams()
   const [p, setP] = useState<Patient | null>(null)
   const [ex, setEx] = useState<ExamRecord[]>([])
+  const [error, setError] = useState('')
+  const [starting, setStarting] = useState(false)
   const { resetExam, setExam } = useApp()
   const nav = useNavigate()
 
   useEffect(() => {
-    getPatient(id).then(setP)
-    getExamsByPatient(id).then(setEx)
+    setError('')
+    getPatient(id)
+      .then(setP)
+      .catch((e) => setError(errMsg(e)))
+    getExamsByPatient(id)
+      .then(setEx)
+      .catch(() => setEx([]))
   }, [id])
 
-  if (!p) return <div className="py-20 text-center text-ink-3">Memuat data pasien…</div>
+  if (!p) return <div className={error ? 'py-20 text-center text-danger-fg' : 'py-20 text-center text-ink-3'}>{error || 'Memuat data pasien…'}</div>
 
   const normal = ex.filter((e) => e.result === 'Normal').length
   const abn = ex.filter((e) => e.result === 'Abnormal').length
   const corr = ex.filter((e) => e.status === 'Dikoreksi').length
   const last = ex[0]
 
-  const startExam = () => {
-    resetExam()
-    setExam((d) => ({ ...d, patient: p }))
-    nav('/dokter/pemeriksaan-baru/upload-gambar')
+  const startExam = async () => {
+    setStarting(true)
+    setError('')
+    try {
+      const e = await createExam(p.id)
+      resetExam()
+      setExam(() => ({ ...emptyExam, examId: e.id, status: 'Draft', date: e.date, patient: p }))
+      nav(EXAM_PATH.upload)
+    } catch (e) {
+      setError(errMsg(e))
+      setStarting(false)
+    }
   }
 
   return (
@@ -45,12 +62,17 @@ export default function PasienDetail() {
             <ButtonLink to={`/dokter/pasien/${p.id}/edit`} variant="outline" className="h-12">
               Edit data
             </ButtonLink>
-            <Button className="h-12" onClick={startExam}>
+            <Button className="h-12" onClick={startExam} disabled={starting}>
               Pemeriksaan baru untuk pasien ini
             </Button>
           </>
         }
       />
+      {error && (
+        <p role="alert" className="mb-5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          {error}
+        </p>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-[380px_1fr]">
         <Card>

@@ -23,7 +23,7 @@ from app.models import Patient, User  # noqa: E402
 from app.security import hash_password, password_problem  # noqa: E402
 
 DEMO_PASSWORD = "papscan1"
-DEMO_USERS = [   # sama dengan akun contoh di frontend (Login.tsx, mocks/admin.ts)
+DEMO_USERS = [   # sama dengan akun contoh di frontend (Login.tsx)
     ("dr. Rina Lestari", "rina.lestari", "dokter", "3321 0987 6543 2101"),
     ("dr. Bayu Wicaksono", "bayu.w", "dokter", None),
     ("Andi Saputra", "andi.saputra", "admin", None),

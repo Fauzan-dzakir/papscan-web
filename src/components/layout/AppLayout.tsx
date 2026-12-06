@@ -1,19 +1,59 @@
 import { useEffect, useState } from 'react'
-import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { useApp } from '../../context/AppContext'
 import { SidebarContent } from './Sidebar'
 import { Tutorial } from './Tutorial'
 import { Logo } from '../ui/Logo'
-import { Close, Menu } from '../ui/Icon'
+import { Close, Fi, Menu } from '../ui/Icon'
 import { cx } from '../../lib/cx'
 import type { Role } from '../../types'
+
+/** Peringatan bila analisis tidak memakai model sungguhan (mode demo) atau model belum terpasang. */
+function ModelBanner({ role }: { role: Role }) {
+  const { model } = useApp()
+  if (!model) return null
+  const admin = role === 'admin'
+  const link = admin ? (
+    <Link to="/admin/model" className="font-semibold underline">
+      Buka Manajemen Model
+    </Link>
+  ) : null
+  if (model.mode === 'demo')
+    return (
+      <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-[16px] border border-danger-line bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+        <Fi name="triangle-warning" size={15} className="mt-[2px]" />
+        <span>
+          <b className="font-semibold">MODE DEMO — hasil acak, bukan model.</b> Jangan dipakai untuk pasien. {link}
+        </span>
+      </div>
+    )
+  if (model.mode === 'none')
+    return (
+      <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-[16px] border border-[#FCD34D] bg-warn-bg px-4 py-3 text-[14px] text-warn-fg">
+        <Fi name="exclamation" size={15} className="mt-[2px]" />
+        <span>
+          <b className="font-semibold">Model belum terpasang.</b> {admin ? 'Pasang bundle model dari Colab supaya dokter bisa menjalankan analisis.' : 'Analisis sel belum bisa dijalankan. Hubungi admin.'} {link}
+        </span>
+      </div>
+    )
+  if (admin && model.warning)
+    return (
+      <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-[16px] border border-[#FCD34D] bg-warn-bg px-4 py-3 text-[14px] text-warn-fg">
+        <Fi name="exclamation" size={15} className="mt-[2px]" />
+        <span>{model.warning}</span>
+      </div>
+    )
+  return null
+}
 
 /**
  * Tata letak aplikasi: sidebar mengambang (kartu putih radius 28) + konten.
  * Di bawah 1024 px sidebar berubah menjadi laci (drawer) dengan tombol menu.
  */
 export function AppLayout({ role }: { role: Role }) {
-  const { role: current } = useAuth()
+  const { user, ready } = useAuth()
+  const current = user?.role ?? null
   const loc = useLocation()
   const [open, setOpen] = useState(false)
 
@@ -22,8 +62,18 @@ export function AppLayout({ role }: { role: Role }) {
     setOpen(false)
   }, [loc.pathname])
 
-  if (!current) return <Navigate to="/login" replace state={{ from: loc.pathname }} />
+  if (!ready)
+    return (
+      <div className="grid min-h-screen place-items-center bg-canvas text-ink-3">
+        <span className="flex items-center gap-2 text-[14px]">
+          <Fi name="spinner" className="spin" /> Memuat sesi…
+        </span>
+      </div>
+    )
+  if (!current) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />
   if (current !== role) return <Navigate to={current === 'admin' ? '/admin' : '/dokter'} replace />
+  // akun baru / sandi direset admin: wajib ganti sandi dulu
+  if (user?.mustChangePassword && !loc.pathname.startsWith(`/${role}/profil`)) return <Navigate to={`/${role}/profil?tab=keamanan`} replace />
 
   // Halaman laporan berada di bawah "Riwayat Pemeriksaan" (sesuai desain)
   const activeOverride = loc.pathname.endsWith('/laporan') ? '/dokter/riwayat' : undefined
@@ -63,6 +113,7 @@ export function AppLayout({ role }: { role: Role }) {
 
       <main className="px-4 pb-10 pt-2 lg:ml-[288px] lg:px-0 lg:pr-9 lg:pt-[38px]">
         <div key={loc.pathname} className="mx-auto max-w-[1180px] animate-[page-in_.35s_ease-out_both] lg:mx-0 lg:ml-[15px]">
+          <ModelBanner role={role} />
           <Outlet />
         </div>
       </main>
