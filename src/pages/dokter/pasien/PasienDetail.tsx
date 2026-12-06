@@ -79,10 +79,10 @@ export default function PasienDetail() {
         </p>
       )}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[380px_1fr]">
+      <div className="grid items-start gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
         <Card>
           <h2 className="card-title">Data pasien</h2>
-          <dl className="mt-3 grid grid-cols-[100px_1fr] gap-y-2 text-[14px]">
+          <dl className="mt-3 grid grid-cols-[100px_minmax(0,1fr)] gap-y-2 text-[14px]">
             {[
               ['Tanggal lahir', p.birthDate || '-'],
               ['No. HP', p.phone || '-'],

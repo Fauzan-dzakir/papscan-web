@@ -312,7 +312,7 @@ export default function HasilAnalisis() {
       </Card>
 
       {/* detail: dua kolom sama tinggi */}
-      <div key={r.id} className="mt-5 grid animate-fade-in items-stretch gap-5 md:grid-cols-[minmax(260px,340px)_1fr] xl:grid-cols-[400px_1fr]">
+      <div key={r.id} className="mt-5 grid animate-fade-in items-stretch gap-5 md:grid-cols-[minmax(260px,340px)_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
         <Card className="flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -420,7 +420,7 @@ export default function HasilAnalisis() {
               {CELL_TYPES.map((t) => {
                 const top = t === r.predicted
                 return (
-                  <div key={t} className="grid grid-cols-[150px_1fr_44px] items-center gap-3 text-[14px] xl:grid-cols-[190px_1fr_50px]">
+                  <div key={t} className="grid grid-cols-[150px_minmax(0,1fr)_44px] items-center gap-3 text-[14px] xl:grid-cols-[190px_minmax(0,1fr)_50px]">
                     <span className={cx(top ? 'font-semibold text-ink' : 'text-ink-2')}>{t}</span>
                     <span className="h-2 overflow-hidden rounded-pill bg-[#EEF0F4]">
                       <span
@@ -533,7 +533,7 @@ export default function HasilAnalisis() {
           </>
         }
       >
-        <div className="grid gap-5 md:grid-cols-[150px_1fr]">
+        <div className="grid gap-5 md:grid-cols-[150px_minmax(0,1fr)]">
           <div>
             <img src={r.img} alt="" className="aspect-square w-full rounded-[16px] object-cover" />
             <div className="mt-2 text-center text-[12px] text-ink-3">Sel {r.id} · 224×224</div>

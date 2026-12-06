@@ -109,7 +109,7 @@ export default function AdminDashboard() {
         </StatCard>
       </div>
 
-      <div className="mt-6 grid gap-5 xl:grid-cols-[1fr_486px]">
+      <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(0,1fr)_486px]">
         <Card>
           <div className="flex items-start justify-between">
             <div>
@@ -123,7 +123,7 @@ export default function AdminDashboard() {
           <div className="mt-4 space-y-3">
             {versions.length === 0 && <p className="text-[14px] text-ink-3">Belum ada versi model terpasang.</p>}
             {versions.map((v) => (
-              <div key={v.version} className="grid grid-cols-[44px_1fr_92px] items-center gap-3">
+              <div key={v.version} className="grid grid-cols-[44px_minmax(0,1fr)_92px] items-center gap-3">
                 <span className="text-[14px] font-medium">{v.version}</span>
                 <div className="h-9 rounded-[10px] bg-surface">
                   <div className={cx('flex h-full items-center justify-end rounded-[10px] px-3 text-[14px] font-semibold', verBar[v.status])} style={{ width: `${Math.min(100, Math.max(scale(v.accuracy), 30))}%` }}>
@@ -159,7 +159,7 @@ export default function AdminDashboard() {
         </Card>
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[1fr_486px]">
+      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_486px]">
         <Card>
           <div className="flex items-center justify-between">
             <h2 className="card-title">Feedback menunggu tinjauan</h2>

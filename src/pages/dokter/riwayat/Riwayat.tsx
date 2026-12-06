@@ -61,7 +61,7 @@ export default function Riwayat() {
     <>
       <PageHeader title="Riwayat Pemeriksaan" sub="Semua hasil tersimpan, lengkap dengan status verifikasi dokter." />
       <Card className="relative z-10 p-5">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_220px_190px_230px]">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_220px_190px_230px]">
           <SearchField value={q} onChange={setQ} placeholder="Cari nama atau no. rekam medis…" />
           <Dropdown value={period} onChange={setPeriod} icon="calendar" options={PERIODS.map((p) => ({ value: p.label, label: p.label, icon: 'calendar-day' }))} />
           <Dropdown

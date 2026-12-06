@@ -190,7 +190,7 @@ export default function ManajemenModel() {
         </p>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_440px]">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
         {/* ===== Model aktif ===== */}
         <section className="relative overflow-hidden rounded-card bg-[linear-gradient(135deg,#0F172A,#1E293B_55%,#172A8F)] p-6 text-white shadow-card">
           <div className="pointer-events-none absolute -right-10 -top-20 h-64 w-64 rounded-full bg-primary/40 blur-3xl" />
@@ -317,7 +317,7 @@ export default function ManajemenModel() {
       </section>
 
       {/* ===== Riwayat versi ===== */}
-      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_360px]">
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         <section className="card p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -486,7 +486,7 @@ export default function ManajemenModel() {
       >
         {restoreOf && active && (
           <div className="space-y-3">
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-[18px] bg-surface p-3">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-[18px] bg-surface p-3">
               <div className="rounded-[14px] bg-white p-3 text-center">
                 <div className="text-[12px] text-ink-3">Sekarang</div>
                 <div className="text-[18px] font-bold text-ink">{active.version}</div>

@@ -191,7 +191,7 @@ export default function PilihPasien() {
             <Fi name="exclamation" size={13} /> {err}
           </p>
         )}
-        <div key={mode} className="grid animate-fade-in xl:grid-cols-[1fr_330px]">
+        <div key={mode} className="grid animate-fade-in xl:grid-cols-[minmax(0,1fr)_330px]">
           {mode === 'lama' ? (
             <>
               <div className="p-6">

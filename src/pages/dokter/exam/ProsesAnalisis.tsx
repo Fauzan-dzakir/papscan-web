@@ -117,7 +117,7 @@ export default function ProsesAnalisis() {
         </div>
       )}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[1fr_394px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_394px]">
         <Card>
           <div className="flex items-center justify-between">
             <h2 className="card-title">

@@ -53,7 +53,7 @@ export default function AdminPengaturan() {
 
   return (
     <>
-      <div className="grid items-start gap-5 xl:grid-cols-[1fr_380px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Card>
           <h2 className="card-title">Batas confidence</h2>
           <p className="mt-2 text-[15px] leading-relaxed text-ink-2">

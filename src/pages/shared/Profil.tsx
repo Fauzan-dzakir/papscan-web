@@ -200,7 +200,7 @@ export default function Profil({ role }: { role: Role }) {
 
       <div key={tab} className="mt-5 animate-rise">
         {tab === 'profil' && (
-          <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Card>
               <form onSubmit={saveProfile}>
                 <h2 className="card-title">Data profil</h2>
@@ -258,7 +258,7 @@ export default function Profil({ role }: { role: Role }) {
         )}
 
         {tab === 'keamanan' && (
-          <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Card>
               <form onSubmit={changePw}>
                 <h2 className="card-title">Ganti password</h2>
@@ -324,7 +324,7 @@ export default function Profil({ role }: { role: Role }) {
           (isAdmin ? (
             <ThresholdPanel />
           ) : (
-            <div className="grid items-start gap-5 xl:grid-cols-[1fr_340px]">
+            <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
               <Card>
                 <h2 className="card-title">Preferensi tampilan</h2>
                 <p className="mt-1 text-[14px] text-ink-3">Berlaku untuk akun Anda saja.</p>

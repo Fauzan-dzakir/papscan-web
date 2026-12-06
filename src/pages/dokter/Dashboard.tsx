@@ -67,7 +67,7 @@ export default function DokterDashboard() {
         )}
       </div>
 
-      <div className="mt-6 grid gap-5 xl:grid-cols-[1fr_490px]">
+      <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(0,1fr)_490px]">
         <Card>
           <h2 className="card-title">Hasil per minggu</h2>
           <div className="mt-1.5 flex gap-4 text-[13px] text-ink-2">
