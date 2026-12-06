@@ -7,7 +7,9 @@ import { cx } from '../../lib/cx'
 import { DEFAULT_THRESHOLD } from '../../lib/cells'
 import { useToast } from '../../lib/useToast'
 import { useApp } from '../../context/AppContext'
+import { getThresholdImpact } from '../../services/api'
 import { errMsg } from '../../services/http'
+import type { ThresholdImpact } from '../../types'
 
 const MIN = 50
 const MAX = 95
@@ -19,11 +21,22 @@ export default function AdminPengaturan() {
   const [v, setV] = useState(threshold)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
+  const [impact, setImpact] = useState<ThresholdImpact | null>(null)
+  const [impactErr, setImpactErr] = useState('')
   const toast = useToast()
   const pct = ((v - MIN) / (MAX - MIN)) * 100
 
   // nilai dari server bisa datang setelah panel tampil
   useEffect(() => setV(threshold), [threshold])
+
+  useEffect(() => {
+    getThresholdImpact()
+      .then(setImpact)
+      .catch((e) => setImpactErr(errMsg(e)))
+  }, [])
+
+  // sel ditinjau bila confidence < batas, ditambah sel yang lolos ambang skrining
+  const n = impact ? impact.flagged + impact.byConfidence.slice(0, v).reduce((a, b) => a + b, 0) : 0
 
   const save = async () => {
     setSaving(true)
@@ -103,6 +116,25 @@ export default function AdminPengaturan() {
         </Card>
 
         <div className="space-y-5">
+          <Card>
+            <h2 className="card-title">Perkiraan dampak</h2>
+            {!impact ? (
+              <p className={impactErr ? 'mt-1 text-[13px] text-danger-fg' : 'mt-1 text-[13px] text-ink-3'}>{impactErr || 'Memuat…'}</p>
+            ) : impact.total === 0 ? (
+              <p className="mt-1 text-[13px] text-ink-2">Belum ada sel yang dianalisis dalam {impact.days} hari terakhir, jadi dampaknya belum bisa diperkirakan.</p>
+            ) : (
+              <>
+                <p className="mt-1 text-[13px] text-ink-2">
+                  Dihitung dari {impact.total.toLocaleString('id-ID')} sel yang dianalisis {impact.days} hari terakhir.
+                </p>
+                <div className="mt-3 text-[30px] font-bold leading-none text-abnormal-fg">{n.toLocaleString('id-ID')} sel</div>
+                <p className="mt-2 text-[14px] text-ink-2">
+                  akan ditandai perlu ditinjau ({((n / impact.total) * 100).toFixed(1).replace('.', ',')}% dari semua sel)
+                  {impact.flagged > 0 && `, termasuk ${impact.flagged.toLocaleString('id-ID')} sel yang ditandai skrining (tidak tergantung batas ini)`}
+                </p>
+              </>
+            )}
+          </Card>
           <Card>
             <h2 className="card-title">Contoh dengan batas {v}%</h2>
             <ul className="mt-2">

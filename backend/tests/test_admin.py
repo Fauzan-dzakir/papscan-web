@@ -147,6 +147,21 @@ def test_kelola_pengguna(admin):
     assert admin.patch(f"/api/admin/users/{me['id']}", json={"role": "dokter"}).status_code == 409
 
 
+def test_perkiraan_dampak_threshold(bundle, dokter, admin, smear_bytes):
+    exam_id, image_id = new_exam(dokter, smear_bytes)
+    cells = [{"field": image_id, "x": x, "y": 50, "size": 10} for x in (20, 50, 80)]
+    res = dokter.post(f"/api/exams/{exam_id}/analyze", json={"cells": cells}).json()["results"]
+    assert dokter.get("/api/settings/impact").status_code == 403
+    r = admin.get("/api/settings/impact").json()
+    assert r["days"] == 30 and r["total"] == 3 and len(r["byConfidence"]) == 101
+    assert r["flagged"] == sum(c["flagged"] for c in res)
+    assert r["flagged"] + sum(r["byConfidence"]) == 3
+    for c in res:
+        if not c["flagged"]:
+            assert r["byConfidence"][c["confidence"]] >= 1
+    assert admin.get("/api/settings/impact?days=0").json()["days"] == 1
+
+
 def test_threshold_mengubah_antrean(bundle, dokter, admin, smear_bytes):
     exam_id, image_id = new_exam(dokter, smear_bytes)
     dokter.post(f"/api/exams/{exam_id}/analyze", json={"cells": [{"field": image_id, "x": 50, "y": 50, "size": 10}]})

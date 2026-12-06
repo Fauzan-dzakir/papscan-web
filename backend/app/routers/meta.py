@@ -1,6 +1,8 @@
 """Status server, info model aktif, dan pengaturan klinik (batas keyakinan)."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -10,7 +12,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_models
 from ..ml.registry import ModelManager
-from ..models import Exam, ModelVersion, User
+from ..models import Cell, Exam, ModelVersion, User, utcnow
 from ..schemas import SettingsIn, SettingsOut
 from ..security import require_admin, require_any
 from ..services import OPEN_STATUSES, audit, get_threshold, recompute_status, set_setting, threshold_changed_label
@@ -47,6 +49,26 @@ def _settings_out(db: Session) -> SettingsOut:
 @router.get("/settings", response_model=SettingsOut)
 def read_settings(db: Session = Depends(get_db), _: User = Depends(require_any)):
     return _settings_out(db)
+
+
+@router.get("/settings/impact")
+def threshold_impact(days: int = 30, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Sebaran confidence sel yang dianalisis `days` hari terakhir, untuk perkiraan dampak batas confidence.
+
+    Sel ditandai perlu ditinjau bila confidence < batas, atau bila lolos ambang skrining (`flagged`) berapa pun
+    batasnya. `byConfidence[c]` = jumlah sel yang tidak flagged dengan confidence c (0–100)."""
+    days = max(1, min(days, 365))
+    since = utcnow() - timedelta(days=days)
+    rows = (db.query(Cell.confidence, Cell.flagged).join(Exam, Exam.id == Cell.exam_id)
+            .filter(Exam.analyzed_at.is_not(None), Exam.analyzed_at >= since).all())
+    by_conf = [0] * 101
+    flagged = 0
+    for conf, flag in rows:
+        if flag:
+            flagged += 1
+        else:
+            by_conf[max(0, min(100, int(conf)))] += 1
+    return {"days": days, "total": len(rows), "flagged": flagged, "byConfidence": by_conf}
 
 
 @router.put("/settings", response_model=SettingsOut)

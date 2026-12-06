@@ -228,6 +228,16 @@ export interface Settings {
   minFeedback: number
 }
 
+/** Sebaran confidence sel yang dianalisis beberapa hari terakhir (perkiraan dampak batas confidence). */
+export interface ThresholdImpact {
+  days: number
+  total: number
+  /** sel yang lolos ambang skrining: selalu ditinjau, berapa pun batasnya */
+  flagged: number
+  /** indeks 0–100 = confidence; isi = jumlah sel yang tidak flagged */
+  byConfidence: number[]
+}
+
 /** Model yang dipakai analisis sekarang. mode none = belum ada model terpasang. */
 export interface ModelInfo {
   mode: 'model' | 'demo' | 'none'

@@ -29,6 +29,7 @@ import type {
   Role,
   Settings,
   TestResult,
+  ThresholdImpact,
   UploadedFile,
   User,
 } from '../types'
@@ -105,6 +106,8 @@ export const finalizeExam = (examId: string, data: { conclusion: string; note: s
 export const getSettings = () => api<Settings>('/api/settings')
 export const saveSettings = (threshold: number) => api<Settings>('/api/settings', send('PUT', { threshold }))
 export const getModelInfo = () => api<ModelInfo>('/api/model')
+/** Admin: sebaran confidence sel yang dianalisis `days` hari terakhir. */
+export const getThresholdImpact = (days = 30) => api<ThresholdImpact>(`/api/settings/impact?days=${days}`)
 
 /* ---------- Admin ---------- */
 export const getAdminStats = () => api<AdminStats>('/api/admin/stats')
