@@ -9,9 +9,12 @@ import { createExam, getExamsByPatient, getPatient } from '../../../services/api
 import { errMsg } from '../../../services/http'
 import { EXAM_PATH } from '../exam/shared'
 import { emptyExam, useApp } from '../../../context/AppContext'
+import { useAuth } from '../../../context/AuthContext'
+import { can } from '../../../lib/roles'
 import type { ExamRecord, Patient } from '../../../types'
 
 export default function PasienDetail() {
+  const canEdit = can.periksa(useAuth().user?.role)
   const { id = '' } = useParams()
   const [p, setP] = useState<Patient | null>(null)
   const [ex, setEx] = useState<ExamRecord[]>([])
@@ -58,14 +61,16 @@ export default function PasienDetail() {
         title={p.name}
         sub={`${p.id} · ${p.age} tahun · terdaftar sejak ${p.registered}`}
         actions={
-          <>
-            <ButtonLink to={`/dokter/pasien/${p.id}/edit`} variant="outline" className="h-12">
-              Edit data
-            </ButtonLink>
-            <Button className="h-12" onClick={startExam} disabled={starting}>
-              Pemeriksaan baru untuk pasien ini
-            </Button>
-          </>
+          canEdit && (
+            <>
+              <ButtonLink to={`/dokter/pasien/${p.id}/edit`} variant="outline" className="h-12">
+                Edit data
+              </ButtonLink>
+              <Button className="h-12" onClick={startExam} disabled={starting}>
+                Pemeriksaan baru untuk pasien ini
+              </Button>
+            </>
+          )
         }
       />
       {error && (

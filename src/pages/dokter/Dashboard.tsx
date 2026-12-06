@@ -6,6 +6,7 @@ import { Card, PageHeader, StatCard } from '../../components/ui/Card'
 import { ResultBadge } from '../../components/ui/Badge'
 import { useApp } from '../../context/AppContext'
 import { useAuth } from '../../context/AuthContext'
+import { can } from '../../lib/roles'
 import { getDoctorDashboard } from '../../services/api'
 import { errMsg } from '../../services/http'
 import type { DoctorDashboard } from '../../types'
@@ -23,14 +24,19 @@ export default function DokterDashboard() {
       .catch((e) => setError(errMsg(e)))
   }, [])
 
+  const role = user?.role
+  const nm = user?.name.trim().toLowerCase() ?? ''
+  const hello = nm.startsWith('dr.') || nm.startsWith('dr ') ? `dr. ${firstName}` : firstName
   const header = (
     <PageHeader
       title="Dashboard"
-      sub={d ? `Halo dr. ${firstName}, ini ringkasan pemeriksaan Anda bulan ${d.month}` : `Halo dr. ${firstName}`}
+      sub={d ? `Halo ${hello}, ini ringkasan pemeriksaan klinik bulan ${d.month}` : `Halo ${hello}`}
       actions={
-        <ButtonLink to="/dokter/pemeriksaan-baru" onClick={resetExam} className="h-12 px-5">
-          + Pemeriksaan Baru
-        </ButtonLink>
+        can.periksa(role) && (
+          <ButtonLink to="/dokter/pemeriksaan-baru" onClick={resetExam} className="h-12 px-5">
+            + Pemeriksaan Baru
+          </ButtonLink>
+        )
       }
     />
   )
@@ -54,7 +60,11 @@ export default function DokterDashboard() {
         <StatCard accent icon="microscope" label="Pemeriksaan bulan ini" value={d.examsThisMonth} hint={`${d.examsDelta >= 0 ? '+' : ''}${d.examsDelta} dari bulan lalu`} />
         <StatCard icon="triangle-warning" iconTone="bg-abnormal-bg text-abnormal-strong" label="Hasil abnormal" value={d.abnormal} valueClass="text-abnormal-strong" hint={`${d.abnormalPct}% dari pemeriksaan`} />
         <StatCard icon="time-check" iconTone="bg-warn-bg text-warn-fg" label="Perlu ditinjau" value={d.needReview} valueClass="text-abnormal-strong" hint={`Keyakinan di bawah ${threshold}% atau lolos ambang skrining`} />
-        <StatCard icon="pencil" label="Koreksi dari Anda" value={d.corrections} valueClass="text-primary" hint="Membantu model belajar" />
+        {can.verifikasi(role) ? (
+          <StatCard icon="pencil" label="Koreksi dari Anda" value={d.corrections} valueClass="text-primary" hint="Membantu model belajar" />
+        ) : (
+          <StatCard icon="shield-check" label="Hasil normal" value={d.examsThisMonth - d.abnormal} valueClass="text-primary" hint="Bulan ini" />
+        )}
       </div>
 
       <div className="mt-6 grid gap-5 xl:grid-cols-[1fr_490px]">
@@ -115,9 +125,11 @@ export default function DokterDashboard() {
               <div className="text-[13px] text-ink-3">{d.needReview} pemeriksaan dengan sel ragu yang belum dievaluasi</div>
             </div>
           </div>
-          <PillAction to="/dokter/review" icon="list-check" iconRight="arrow-small-right">
-            Lihat semua
-          </PillAction>
+          {can.verifikasi(role) && (
+            <PillAction to="/dokter/review" icon="list-check" iconRight="arrow-small-right">
+              Lihat semua
+            </PillAction>
+          )}
         </div>
         <div className="mt-3 overflow-x-auto">
           <table className="tbl">
@@ -156,7 +168,7 @@ export default function DokterDashboard() {
                     <div className="flex justify-end gap-2">
                       <IconAction to={`/dokter/riwayat/${r.exam}`} icon="eye" label="Lihat detail" tone="neutral" />
                       <PillAction to={`/dokter/riwayat/${r.exam}`} icon="search-alt" tone="solid">
-                        Tinjau
+                        {can.verifikasi(role) ? 'Tinjau' : 'Lihat'}
                       </PillAction>
                     </div>
                   </td>

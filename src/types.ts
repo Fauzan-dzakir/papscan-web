@@ -1,4 +1,5 @@
-export type Role = 'dokter' | 'admin'
+/** analis = analis lab, kepala = kepala klinik */
+export type Role = 'dokter' | 'analis' | 'kepala' | 'admin'
 
 export type CellType =
   | 'Superficial-Intermediate'

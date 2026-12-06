@@ -11,6 +11,8 @@ import { groupOf } from '../../../lib/cells'
 import { getExam } from '../../../services/api'
 import { errMsg } from '../../../services/http'
 import { useApp } from '../../../context/AppContext'
+import { useAuth } from '../../../context/AuthContext'
+import { can } from '../../../lib/roles'
 import type { CellType, ExamDetail, ExamStatus } from '../../../types'
 import { needsLook } from '../exam/HasilAnalisis'
 import { EXAM_PATH } from '../exam/shared'
@@ -25,6 +27,7 @@ const STATUS: Record<ExamStatus | 'Draft', { icon: string; tone: string; ring: s
 }
 
 export default function RiwayatDetail() {
+  const verifier = can.verifikasi(useAuth().user?.role)
   const { id = '' } = useParams()
   const [sp] = useSearchParams()
   const nav = useNavigate()
@@ -203,15 +206,21 @@ export default function RiwayatDetail() {
                 <Fi name="exclamation" size={18} />
               </span>
               <div>
-                <div className="font-semibold text-ink">Hasil belum final</div>
+                <div className="font-semibold text-ink">{verifier ? 'Hasil belum final' : 'Menunggu verifikasi dokter'}</div>
                 <div className="text-[14px] text-warn-fg">
-                  {low.length > 0 ? `${low.length} sel di bawah batas ${threshold}% perlu dicek ulang.` : 'Setujui atau koreksi hasil model untuk menyelesaikan pemeriksaan.'}
+                  {!verifier
+                    ? 'Hasil model sudah ada. Dokter akan menyetujui atau mengoreksi tiap sel sebelum laporan dibuat.'
+                    : low.length > 0
+                      ? `${low.length} sel di bawah batas ${threshold}% perlu dicek ulang.`
+                      : 'Setujui atau koreksi hasil model untuk menyelesaikan pemeriksaan.'}
                 </div>
               </div>
             </div>
-            <Button className="h-11 gap-2" onClick={continueReview} disabled={opening}>
-              <Fi name={opening ? 'spinner' : 'search-alt'} size={16} className={opening ? 'spin' : undefined} /> Tinjau & verifikasi sekarang
-            </Button>
+            {verifier && (
+              <Button className="h-11 gap-2" onClick={continueReview} disabled={opening}>
+                <Fi name={opening ? 'spinner' : 'search-alt'} size={16} className={opening ? 'spin' : undefined} /> Tinjau & verifikasi sekarang
+              </Button>
+            )}
           </div>
         )}
 

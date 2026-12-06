@@ -158,7 +158,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // angka feedback tetap yang lama
     }
   }, [])
+  const roleRef = useRef(user?.role)
+  roleRef.current = user?.role
+  // antrean review hanya untuk dokter (peran lain tidak punya menu Review)
   const refreshReviewCount = useCallback(() => {
+    if (roleRef.current !== 'dokter') return
     getReviewQueues()
       .then((q) => setReviewCount(q.unverified.length))
       .catch(() => undefined)

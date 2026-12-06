@@ -7,12 +7,15 @@ import { Chip, Dropdown, IconAction, SearchField } from '../../../components/ui/
 import { Fi } from '../../../components/ui/Icon'
 import { Avatar, Pagination } from '../../../components/ui/Misc'
 import { getPatients } from '../../../services/api'
+import { useAuth } from '../../../context/AuthContext'
+import { can } from '../../../lib/roles'
 import { errMsg } from '../../../services/http'
 import type { Patient } from '../../../types'
 
 const PER = 8
 
 export default function PasienList() {
+  const canEdit = can.periksa(useAuth().user?.role)
   const [list, setList] = useState<Patient[]>([])
   const [q, setQ] = useState('')
   const [res, setRes] = useState('Semua')
@@ -57,9 +60,11 @@ export default function PasienList() {
         title="Pasien"
         sub="Data pasien dan riwayat pap smear masing-masing."
         actions={
-          <ButtonLink to="/dokter/pasien/tambah" className="h-12 gap-2">
-            <Fi name="user-add" size={16} /> Tambah pasien
-          </ButtonLink>
+          canEdit && (
+            <ButtonLink to="/dokter/pasien/tambah" className="h-12 gap-2">
+              <Fi name="user-add" size={16} /> Tambah pasien
+            </ButtonLink>
+          )
         }
       />
       <Card className="relative z-10 p-5">
@@ -148,7 +153,7 @@ export default function PasienList() {
                   <td>
                     <div className="flex gap-2">
                       <IconAction to={`/dokter/pasien/${p.id}`} icon="eye" label="Lihat detail" />
-                      <IconAction to={`/dokter/pasien/${p.id}/edit`} icon="pencil" label="Edit data" tone="neutral" />
+                      {canEdit && <IconAction to={`/dokter/pasien/${p.id}/edit`} icon="pencil" label="Edit data" tone="neutral" />}
                     </div>
                   </td>
                 </tr>

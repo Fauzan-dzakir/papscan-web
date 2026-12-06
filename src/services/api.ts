@@ -26,7 +26,6 @@ import type {
   RetrainJob,
   RetrainStart,
   ReviewQueues,
-  Role,
   Settings,
   TestResult,
   ThresholdImpact,
@@ -37,8 +36,9 @@ import type {
 const enc = encodeURIComponent
 
 /* ---------- Akun ---------- */
-export const login = (username: string, password: string, role: Role, remember: boolean) =>
-  api<{ user: User; expiresIn: number }>('/api/auth/login', send('POST', { username, password, role, remember }))
+/** Cukup username + kata sandi; server menentukan peran dari akunnya. */
+export const login = (username: string, password: string, remember: boolean) =>
+  api<{ user: User; expiresIn: number }>('/api/auth/login', send('POST', { username, password, remember }))
 export const getMe = () => api<User>('/api/auth/me')
 export const updateMe = (data: { name?: string; username?: string; str?: string }) => api<User>('/api/auth/me', send('PATCH', data))
 export const changePassword = (old: string, next: string) => api<{ ok: true }>('/api/auth/password', send('POST', { old, new: next }))

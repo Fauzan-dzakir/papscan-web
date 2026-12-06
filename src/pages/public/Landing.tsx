@@ -9,6 +9,7 @@ import { cells, fitur, img, jenis } from '../../lib/images'
 import { Intro, Reveal, FeatureShowcase, TrainingVisual, LearningCycle } from '../../components/landing/LandingExtras'
 import { cx } from '../../lib/cx'
 import { useAuth } from '../../context/AuthContext'
+import { homeOf } from '../../lib/roles'
 
 const NAV = [
   { id: 'cara-kerja', label: 'Cara kerja' },
@@ -195,7 +196,7 @@ const outputs = [
 export default function Landing() {
   const active = useScrollSpy(NAV.map((n) => n.id))
   const { role } = useAuth()
-  const enter = role ? (role === 'admin' ? '/admin' : '/dokter') : '/login'
+  const enter = homeOf(role)
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 24)

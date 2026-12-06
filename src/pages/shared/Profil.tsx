@@ -11,6 +11,7 @@ import { cx } from '../../lib/cx'
 import { useApp } from '../../context/AppContext'
 import { useAuth } from '../../context/AuthContext'
 import ThresholdPanel from '../admin/Pengaturan'
+import { ROLE_META } from '../../lib/roles'
 import { changePassword, getDoctorDashboard, getUsers, updateMe } from '../../services/api'
 import { errMsg } from '../../services/http'
 import type { Role } from '../../types'
@@ -58,6 +59,8 @@ export default function Profil({ role }: { role: Role }) {
   const setTab = (t: Tab) => setSp(t === 'profil' ? {} : { tab: t }, { replace: true })
 
   const isAdmin = role === 'admin'
+  const r = user?.role ?? role
+  const isDokter = r === 'dokter'
   const [name, setName] = useState(user?.name ?? '')
   const [username, setUsername] = useState(user?.username ?? '')
   const [str, setStr] = useState(user?.str ?? '')
@@ -78,9 +81,9 @@ export default function Profil({ role }: { role: Role }) {
         .catch(() => undefined)
     else
       getDoctorDashboard()
-        .then((d) => setCounts({ a: d.examsThisMonth, b: d.corrections }))
+        .then((d) => setCounts({ a: d.examsThisMonth, b: isDokter ? d.corrections : d.needReview }))
         .catch(() => undefined)
-  }, [isAdmin, user?.mustChangePassword])
+  }, [isAdmin, isDokter, user?.mustChangePassword])
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault()
@@ -88,7 +91,7 @@ export default function Profil({ role }: { role: Role }) {
     setProfileErr('')
     setSavingProfile(true)
     try {
-      setUser(await updateMe({ name: name.trim(), username: username.trim(), ...(isAdmin ? {} : { str: str.trim() }) }))
+      setUser(await updateMe({ name: name.trim(), username: username.trim(), ...(isDokter ? { str: str.trim() } : {}) }))
       toast.fire('Profil tersimpan')
     } catch (x) {
       setProfileErr(errMsg(x))
@@ -129,7 +132,7 @@ export default function Profil({ role }: { role: Role }) {
       ]
     : [
         { icon: 'microscope', label: 'Pemeriksaan bulan ini', value: counts?.a ?? '—' },
-        { icon: 'edit', label: 'Koreksi bulan ini', value: counts?.b ?? '—' },
+        isDokter ? { icon: 'edit', label: 'Koreksi bulan ini', value: counts?.b ?? '—' } : { icon: 'time-check', label: 'Perlu ditinjau', value: counts?.b ?? '—' },
         { icon: 'target', label: 'Batas keyakinan', value: `${threshold}%` },
       ]
 
@@ -147,7 +150,7 @@ export default function Profil({ role }: { role: Role }) {
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[28px] font-semibold leading-tight tracking-title">{user?.name ?? name}</h1>
               <span className="inline-flex items-center gap-1.5 rounded-pill bg-lime px-2.5 py-[3px] text-[12px] font-semibold text-ink">
-                <Fi name={isAdmin ? 'shield-check' : 'stethoscope'} size={12} /> {isAdmin ? 'Admin' : 'Dokter'}
+                <Fi name={ROLE_META[r].icon} size={12} /> {ROLE_META[r].label}
               </span>
             </div>
             <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-white/80">
@@ -157,7 +160,7 @@ export default function Profil({ role }: { role: Role }) {
               <span className="inline-flex items-center gap-1.5">
                 <Fi name="calendar" size={13} /> Aktif sejak {user?.since ?? '—'}
               </span>
-              {!isAdmin && (
+              {isDokter && (
                 <span className="inline-flex items-center gap-1.5">
                   <Fi name="id-badge" size={13} /> STR {user?.str ?? str}
                 </span>
@@ -209,13 +212,13 @@ export default function Profil({ role }: { role: Role }) {
                   <Field label="Username" required htmlFor="un">
                     <IconInput icon="at" id="un" value={username} onChange={(e) => setUsername(e.target.value)} />
                   </Field>
-                  {isAdmin ? (
-                    <Field label="Peran" htmlFor="pr" hint="Peran admin diatur oleh admin lain">
-                      <IconInput icon="shield-check" id="pr" value="Admin" disabled className="bg-[#EEF0F4]" />
-                    </Field>
-                  ) : (
+                  {isDokter ? (
                     <Field label="No. STR" htmlFor="str">
                       <IconInput icon="id-badge" id="str" value={str} onChange={(e) => setStr(e.target.value)} />
+                    </Field>
+                  ) : (
+                    <Field label="Peran" htmlFor="pr" hint="Peran diatur oleh admin">
+                      <IconInput icon={ROLE_META[r].icon} id="pr" value={ROLE_META[r].label} disabled className="bg-[#EEF0F4]" />
                     </Field>
                   )}
                 </div>
@@ -237,7 +240,7 @@ export default function Profil({ role }: { role: Role }) {
                 {[
                   ['sign-in-alt', 'Login terakhir', user?.lastLogin || '—'],
                   ['calendar', 'Terdaftar sejak', user?.since ?? '—'],
-                  [isAdmin ? 'shield-check' : 'stethoscope', 'Peran', isAdmin ? 'Admin' : 'Dokter'],
+                  [ROLE_META[r].icon, 'Peran', ROLE_META[r].label],
                 ].map(([ic, t, d]) => (
                   <li key={t} className="flex items-center gap-3">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] bg-white text-ink-2 shadow-card">
@@ -338,6 +341,7 @@ export default function Profil({ role }: { role: Role }) {
                   />
                 </div>
               </Card>
+              {isDokter && (
               <Card className="bg-surface shadow-none">
                 <h2 className="card-title">Panduan</h2>
                 <p className="mt-1 text-[14px] text-ink-3">Ulangi tur pengenalan menu PapScan.</p>
@@ -348,6 +352,7 @@ export default function Profil({ role }: { role: Role }) {
                   Batas keyakinan model ({threshold}%) diatur oleh admin untuk semua dokter.
                 </p>
               </Card>
+              )}
             </div>
           ))}
       </div>

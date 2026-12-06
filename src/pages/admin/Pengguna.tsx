@@ -11,6 +11,7 @@ import { cx } from '../../lib/cx'
 import { useToast } from '../../lib/useToast'
 import { addUser, getUsers, toggleUser, updateUser } from '../../services/api'
 import { errMsg } from '../../services/http'
+import { ROLES, ROLE_META } from '../../lib/roles'
 import type { Role, User } from '../../types'
 
 /** password kosong → server membuat sandi sementara yang ditampilkan sekali */
@@ -110,7 +111,7 @@ export default function Pengguna() {
     <>
       <PageHeader
         title="Kelola Pengguna"
-        sub="Akun dokter dan admin yang bisa masuk ke PapScan."
+        sub="Akun dokter, analis lab, kepala klinik, dan admin yang bisa masuk ke PapScan."
         actions={
           <Button className="h-12 gap-2" onClick={openAdd}>
             <Fi name="user-add" size={16} /> Tambah pengguna
@@ -137,8 +138,7 @@ export default function Pengguna() {
             {(
               [
                 ['semua', 'Semua', 'apps'],
-                ['dokter', 'Dokter', 'user-md'],
-                ['admin', 'Admin', 'shield-check'],
+                ...ROLES.map((v) => [v, ROLE_META[v].label, ROLE_META[v].icon]),
               ] as [RoleFilter, string, string][]
             ).map(([v, l, ic]) => (
               <button
@@ -203,7 +203,7 @@ export default function Pengguna() {
                 <tr key={u.id} className={cx('transition-colors hover:bg-surface/70', u.status === 'Nonaktif' && 'opacity-60')}>
                   <td>
                     <div className="flex items-center gap-3">
-                      <Avatar initials={u.initials} tone={u.role === 'admin' ? 'violet' : 'blue'} size={38} />
+                      <Avatar initials={u.initials} tone={ROLE_META[u.role].avatar} size={38} />
                       <div>
                         <div className="font-semibold">{u.name}</div>
                         <div className="text-[13px] text-ink-3">@{u.username}</div>
@@ -211,9 +211,9 @@ export default function Pengguna() {
                     </div>
                   </td>
                   <td>
-                    <Badge tone={u.role === 'admin' ? 'violet' : 'normal'} className="gap-1">
-                      <Fi name={u.role === 'admin' ? 'shield-check' : 'user-md'} size={11} />
-                      {u.role === 'admin' ? 'Admin' : 'Dokter'}
+                    <Badge tone={ROLE_META[u.role].badge} className="gap-1">
+                      <Fi name={ROLE_META[u.role].icon} size={11} />
+                      {ROLE_META[u.role].label}
                     </Badge>
                   </td>
                   <td>
@@ -276,10 +276,7 @@ export default function Pengguna() {
             </div>
             <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup">
               {(
-                [
-                  ['dokter', 'Dokter', 'user-md', 'Memeriksa pasien & memverifikasi hasil'],
-                  ['admin', 'Admin', 'shield-check', 'Melatih ulang model & mengatur akun'],
-                ] as [Role, string, string, string][]
+                ROLES.map((v) => [v, ROLE_META[v].label, ROLE_META[v].icon, ROLE_META[v].desc]) as [Role, string, string, string][]
               ).map(([v, l, ic, d]) => (
                 <button
                   key={v}

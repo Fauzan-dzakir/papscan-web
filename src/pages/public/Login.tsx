@@ -2,22 +2,30 @@ import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Logo } from '../../components/ui/Logo'
 import { Button } from '../../components/ui/Button'
-import { Checkbox, Field, Input, Segmented } from '../../components/ui/Form'
+import { Checkbox, Field, Input } from '../../components/ui/Form'
 import { ArrowLeft, Fi } from '../../components/ui/Icon'
 import { img } from '../../lib/images'
+import { cx } from '../../lib/cx'
+import { ROLE_META, areaOf, homeOf as roleHome } from '../../lib/roles'
 import { login } from '../../services/api'
 import { errMsg } from '../../services/http'
 import { useAuth } from '../../context/AuthContext'
 import type { Role, User } from '../../types'
 
-/** Akun contoh dari `python tools/seed.py demo`; hanya diisi otomatis saat pengembangan (npm run dev). */
-const DEMO: Record<Role, string> | null = import.meta.env.DEV ? { dokter: 'rina.lestari', admin: 'andi.saputra' } : null
+/** Akun contoh dari `python tools/seed.py demo`; hanya tampil saat pengembangan (npm run dev). */
+const DEMO: { role: Role; username: string }[] | null = import.meta.env.DEV
+  ? [
+      { role: 'dokter', username: 'rina.lestari' },
+      { role: 'analis', username: 'sari.w' },
+      { role: 'kepala', username: 'hadi.p' },
+      { role: 'admin', username: 'andi.saputra' },
+    ]
+  : null
 
-const homeOf = (u: User) => (u.mustChangePassword ? `/${u.role}/profil?tab=keamanan` : u.role === 'admin' ? '/admin' : '/dokter')
+const homeOf = (u: User) => (u.mustChangePassword ? `/${areaOf(u.role)}/profil?tab=keamanan` : roleHome(u.role))
 
 export default function Login() {
-  const [role, setRole] = useState<Role>('dokter')
-  const [username, setUsername] = useState(DEMO?.dokter ?? '')
+  const [username, setUsername] = useState(DEMO?.[0].username ?? '')
   const [password, setPassword] = useState(DEMO ? 'papscan1' : '')
   const [remember, setRemember] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -28,9 +36,9 @@ export default function Login() {
 
   if (ready && user) return <Navigate to={homeOf(user)} replace />
 
-  const switchRole = (r: Role) => {
-    setRole(r)
-    if (DEMO) setUsername(DEMO[r])
+  const pickDemo = (u: string) => {
+    setUsername(u)
+    setPassword('papscan1')
     setError('')
   }
 
@@ -43,9 +51,9 @@ export default function Login() {
     setLoading(true)
     setError('')
     try {
-      const { user: u } = await login(username.trim(), password, role, remember)
+      const { user: u } = await login(username.trim(), password, remember)
       signIn(u)
-      const back = from && from.startsWith(`/${u.role}`) && !u.mustChangePassword ? from : null
+      const back = from && from.startsWith(`/${areaOf(u.role)}`) && !u.mustChangePassword ? from : null
       navigate(back ?? homeOf(u), { replace: true })
     } catch (err) {
       setError(errMsg(err))
@@ -66,18 +74,26 @@ export default function Login() {
 
           <form onSubmit={submit} className="mx-auto my-auto w-full max-w-[400px] py-12">
             <h1 className="text-[34px] font-semibold tracking-title text-ink">Selamat datang kembali</h1>
-            <p className="mt-1 text-[15px] text-ink-2">Masuk dengan akun dokter atau admin dari klinik.</p>
+            <p className="mt-1 text-[15px] text-ink-2">Masuk dengan akun dari klinik. Menu yang terbuka mengikuti peran akun Anda.</p>
 
-            <div className="mt-5">
-              <Segmented
-                value={role}
-                onChange={switchRole}
-                options={[
-                  { value: 'dokter', label: 'Dokter' },
-                  { value: 'admin', label: 'Admin' },
-                ]}
-              />
-            </div>
+            {DEMO && (
+              <div className="mt-5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3">
+                <span>Akun contoh:</span>
+                {DEMO.map((d) => (
+                  <button
+                    key={d.username}
+                    type="button"
+                    onClick={() => pickDemo(d.username)}
+                    className={cx(
+                      'rounded-pill border px-2.5 py-1 font-medium transition',
+                      username === d.username ? 'border-primary bg-primary-soft text-primary-dark' : 'border-line text-ink-2 hover:bg-surface',
+                    )}
+                  >
+                    {ROLE_META[d.role].label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <Field label="Nama pengguna" htmlFor="u" className="mt-6">
               <Input id="u" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" className="h-12" />
@@ -99,7 +115,7 @@ export default function Login() {
             {error && <p className="mt-4 text-[14px] text-danger-fg">{error}</p>}
 
             <Button type="submit" className="mt-6 h-[52px] w-full text-[16px]" disabled={loading}>
-              {loading ? 'Memeriksa…' : role === 'admin' ? 'Masuk sebagai admin' : 'Masuk sebagai dokter'}
+              {loading ? 'Memeriksa…' : 'Masuk'}
             </Button>
           </form>
 
