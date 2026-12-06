@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+RoleName = Literal["dokter", "analis", "kepala", "admin"]   # analis = analis lab, kepala = kepala klinik
+
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -26,7 +28,7 @@ class UserOut(Api):
     id: str
     name: str
     username: str
-    role: Literal["dokter", "admin"]
+    role: RoleName
     initials: str
     status: Literal["Aktif", "Nonaktif"]
     last_login: str
@@ -38,7 +40,7 @@ class UserOut(Api):
 class LoginIn(Api):
     username: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=1, max_length=200)
-    role: Literal["dokter", "admin"] | None = None
+    role: RoleName | None = None
     remember: bool = False
     want_token: bool = False      # True: token ikut dikirim di body (untuk skrip/Swagger). Web cukup pakai cookie.
 
@@ -63,7 +65,7 @@ class PasswordIn(Api):
 class UserIn(Api):
     name: str = Field(min_length=1, max_length=120)
     username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9._-]+$")
-    role: Literal["dokter", "admin"]
+    role: RoleName
     password: str | None = Field(default=None, max_length=200)     # kosong → server membuat password sementara
     str_number: str | None = Field(default=None, alias="str", max_length=40)
 
@@ -71,7 +73,7 @@ class UserIn(Api):
 class UserPatch(Api):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     username: str | None = Field(default=None, min_length=3, max_length=60, pattern=r"^[A-Za-z0-9._-]+$")
-    role: Literal["dokter", "admin"] | None = None
+    role: RoleName | None = None
     password: str | None = Field(default=None, max_length=200)
     str_number: str | None = Field(default=None, alias="str", max_length=40)
 

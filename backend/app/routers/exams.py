@@ -23,7 +23,7 @@ from ..ml.registry import ModelManager
 from ..models import Cell, Correction, Exam, ExamImage, ModelVersion, Patient, User, utcnow
 from ..schemas import (AnalyzeIn, AnalyzeOut, DetectedCellOut, EvaluationIn, EvaluationResultOut, ExamCreateIn,
                        ExamDetailOut, ExamRecordOut, FinalizeIn, FinalizeOut, ImageOut)
-from ..security import require_dokter
+from ..security import require_dokter, require_klinik, require_periksa
 from ..services import (audit, cell_out, exam_record, field_out, get_threshold, image_out,
                         needs_review, next_exam_id, next_report_id, patient_out, patient_stats, recompute_status)
 from ..storage import exam_dir, remove_exam_files, remove_file
@@ -49,7 +49,7 @@ def _commit_with_retry(db: Session, assign) -> None:  # noqa: ANN001
 
 @router.get("", response_model=list[ExamRecordOut])
 def list_exams(status: str | None = None, patient: str | None = None, mine: bool = False, limit: int = 500,
-               db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+               db: Session = Depends(get_db), user: User = Depends(require_klinik)):
     """Riwayat pemeriksaan (tanpa Draft), terbaru di atas."""
     q = db.query(Exam).filter(Exam.status != "Draft")
     if status:
@@ -62,7 +62,7 @@ def list_exams(status: str | None = None, patient: str | None = None, mine: bool
 
 
 @router.post("", response_model=ExamRecordOut, status_code=201)
-def create_exam(body: ExamCreateIn, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def create_exam(body: ExamCreateIn, db: Session = Depends(get_db), user: User = Depends(require_periksa)):
     """Mulai pemeriksaan baru (status Draft) untuk pasien yang dipilih. Dipanggil sebelum upload gambar."""
     if db.get(Patient, body.patient_id) is None:
         raise HTTPException(404, f"Pasien {body.patient_id} tidak ditemukan.")
@@ -78,7 +78,7 @@ def create_exam(body: ExamCreateIn, db: Session = Depends(get_db), user: User = 
 
 
 @router.get("/{exam_id}", response_model=ExamDetailOut)
-def exam_detail(exam_id: str, db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def exam_detail(exam_id: str, db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     e = get_exam(db, exam_id)
     thr = get_threshold(db)
     mv = db.get(ModelVersion, e.model_version) if e.model_version else None
@@ -95,7 +95,7 @@ def exam_detail(exam_id: str, db: Session = Depends(get_db), _: User = Depends(r
 
 
 @router.delete("/{exam_id}")
-def delete_draft(exam_id: str, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def delete_draft(exam_id: str, db: Session = Depends(get_db), user: User = Depends(require_periksa)):
     """Batalkan pemeriksaan yang belum dianalisis (Draft) beserta gambarnya."""
     e = get_exam(db, exam_id)
     if e.status != "Draft":
@@ -110,13 +110,13 @@ def delete_draft(exam_id: str, db: Session = Depends(get_db), user: User = Depen
 # ---------- gambar lapang pandang ----------
 
 @router.get("/{exam_id}/images", response_model=list[ImageOut], response_model_exclude_none=True)
-def list_images(exam_id: str, db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def list_images(exam_id: str, db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     return [image_out(im) for im in get_exam(db, exam_id).images]
 
 
 @router.post("/{exam_id}/images", response_model=ImageOut, response_model_exclude_none=True)
 def upload_image(exam_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
-                 user: User = Depends(require_dokter)):
+                 user: User = Depends(require_periksa)):
     """Upload satu gambar. File yang gagal dicek dikembalikan berstatus "Ditolak" dan tidak disimpan."""
     s = get_settings()
     exam = get_exam(db, exam_id)
@@ -144,7 +144,7 @@ def upload_image(exam_id: str, file: UploadFile = File(...), db: Session = Depen
 
 
 @router.delete("/{exam_id}/images/{image_id}")
-def delete_image(exam_id: str, image_id: str, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def delete_image(exam_id: str, image_id: str, db: Session = Depends(get_db), user: User = Depends(require_periksa)):
     exam = get_exam(db, exam_id)
     ensure_editable(exam)
     img = next((im for im in exam.images if im.id == image_id), None)
@@ -165,7 +165,7 @@ def _open_image(exam: Exam, img: ExamImage) -> Image.Image:
 
 @router.post("/{exam_id}/images/{image_id}/detect", response_model=list[DetectedCellOut])
 def detect(exam_id: str, image_id: str, start: int = 1, max_cells: int = 30, db: Session = Depends(get_db),
-           _: User = Depends(require_dokter)):
+           _: User = Depends(require_periksa)):
     """Usulan kotak sel otomatis (pengolahan citra klasik). `start` = id pertama yang dipakai."""
     exam = get_exam(db, exam_id)
     img = next((im for im in exam.images if im.id == image_id), None)
@@ -179,7 +179,7 @@ def detect(exam_id: str, image_id: str, start: int = 1, max_cells: int = 30, db:
 # ---------- analisis model ----------
 
 @router.post("/{exam_id}/analyze", response_model=AnalyzeOut)
-def analyze(exam_id: str, body: AnalyzeIn, db: Session = Depends(get_db), user: User = Depends(require_dokter),
+def analyze(exam_id: str, body: AnalyzeIn, db: Session = Depends(get_db), user: User = Depends(require_periksa),
             models: ModelManager = Depends(get_models)):
     """Crop setiap kotak dari gambar asli → preprocessing notebook → model → Grad-CAM. Hasil lama diganti."""
     s = get_settings()

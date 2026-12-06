@@ -113,9 +113,12 @@ def require_role(*roles: str):
     return checker
 
 
-require_dokter = require_role("dokter")
+ROLES = ("dokter", "analis", "kepala", "admin")
+require_dokter = require_role("dokter")                      # verifikasi: evaluasi sel, finalisasi, antrean review
+require_periksa = require_role("dokter", "analis")           # daftarkan pasien, upload, pilih sel, analisis
+require_klinik = require_role("dokter", "analis", "kepala")  # baca data pasien & pemeriksaan
 require_admin = require_role("admin")
-require_any = require_role("dokter", "admin")
+require_any = require_role(*ROLES)
 
 
 # ---------- batas percobaan login ----------

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Exam, Patient, User
 from ..schemas import ExamRecordOut, PatientIn, PatientOut, PatientPatch
-from ..security import require_dokter
+from ..security import require_klinik, require_periksa
 from ..services import FINAL_STATUSES, audit, exam_record, next_rm, parse_ddmmyyyy, patient_out, patient_stats
 
 router = APIRouter(prefix="/api/patients", tags=["pasien"])
@@ -29,7 +29,7 @@ def _get(db: Session, rm: str) -> Patient:
 
 
 @router.get("", response_model=list[PatientOut])
-def list_patients(q: str = "", db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def list_patients(q: str = "", db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     query = db.query(Patient)
     if q.strip():
         s = f"%{q.strip().lower()}%"
@@ -42,12 +42,12 @@ def list_patients(q: str = "", db: Session = Depends(get_db), _: User = Depends(
 
 
 @router.get("/next-rm")
-def peek_next_rm(db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def peek_next_rm(db: Session = Depends(get_db), _: User = Depends(require_periksa)):
     return {"rm": next_rm(db)[0]}
 
 
 @router.post("", response_model=PatientOut, status_code=201)
-def create_patient(body: PatientIn, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def create_patient(body: PatientIn, db: Session = Depends(get_db), user: User = Depends(require_periksa)):
     rm, seq = next_rm(db)
     p = Patient(id=rm, seq=seq, name=body.name.strip(), birth_date=_birth(body.birth_date),
                 age_years=body.age, phone=body.phone, address=body.address, hpht=body.hpht,
@@ -60,13 +60,13 @@ def create_patient(body: PatientIn, db: Session = Depends(get_db), user: User = 
 
 
 @router.get("/{rm}", response_model=PatientOut)
-def get_patient(rm: str, db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def get_patient(rm: str, db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     p = _get(db, rm)
     return patient_out(p, patient_stats(db, [p.id]))
 
 
 @router.patch("/{rm}", response_model=PatientOut)
-def update_patient(rm: str, body: PatientPatch, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+def update_patient(rm: str, body: PatientPatch, db: Session = Depends(get_db), user: User = Depends(require_periksa)):
     p = _get(db, rm)
     data = body.model_dump(exclude_unset=True)
     if "birth_date" in data:
@@ -82,7 +82,7 @@ def update_patient(rm: str, body: PatientPatch, db: Session = Depends(get_db), u
 
 
 @router.get("/{rm}/exams", response_model=list[ExamRecordOut])
-def patient_exams(rm: str, db: Session = Depends(get_db), _: User = Depends(require_dokter)):
+def patient_exams(rm: str, db: Session = Depends(get_db), _: User = Depends(require_klinik)):
     """Riwayat pap smear pasien: hanya pemeriksaan final (Terverifikasi / Dikoreksi), terbaru di atas."""
     _get(db, rm)
     exams = (db.query(Exam).filter(Exam.patient_id == rm, Exam.status.in_(FINAL_STATUSES))
