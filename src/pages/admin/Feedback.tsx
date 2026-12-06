@@ -10,29 +10,34 @@ import { PipelineStrip } from '../../components/admin/ModelFlow'
 import { cx } from '../../lib/cx'
 import { CELL_TYPES, groupOf } from '../../lib/cells'
 import { useApp } from '../../context/AppContext'
-import { getAdminCorrections, startRetraining } from '../../services/api'
+import { getAdminCorrections, reviewCorrections, startRetraining } from '../../services/api'
+import { errMsg } from '../../services/http'
 import type { Correction } from '../../types'
 import { AdminBadge } from './ManajemenModel'
 
 const PAGE = 6
-/** koreksi yang tidak dimuat sebagai contoh tetapi sudah ditandai dibuang */
-const HIDDEN_DISCARDED = 5
-const byType = [
-  ['Metaplastic', 31],
-  ['Parabasal', 24],
-  ['Koilocytotic', 22],
-  ['Dyskeratotic', 15],
-  ['Superficial-Intermediate', 12],
-] as const
-const byDoctor = [
-  { name: 'dr. Rina', initials: 'RL', n: 58, tone: 'bg-ok-bg text-ok-fg' },
-  { name: 'dr. Bayu', initials: 'BW', n: 46, tone: 'bg-primary-soft text-primary-dark' },
-]
+const TONES = ['bg-ok-bg text-ok-fg', 'bg-primary-soft text-primary-dark', 'bg-warn-bg text-warn-fg', 'bg-violet-bg text-violet-fg']
+const initialsOf = (name: string) =>
+  name
+    .replace(/^dr\.?\s*/i, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
 
 type StatusFilter = 'semua' | 'dipakai' | 'dibuang' | 'ragu'
 
 export default function Feedback() {
   const [list, setList] = useState<Correction[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [saveErr, setSaveErr] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [startErr, setStartErr] = useState('')
   const [q, setQ] = useState('')
   const [type, setType] = useState('Semua jenis')
   const [doc, setDoc] = useState('Semua dokter')
@@ -40,13 +45,17 @@ export default function Feedback() {
   const [shown, setShown] = useState(PAGE)
   const [confirm, setConfirm] = useState(false)
   const [saved, setSaved] = useState(false)
-  const { feedbackCount, feedbackUsed, setFeedbackUsed } = useApp()
+  const { feedback, feedbackUsed, minFeedback, model, refreshFeedback } = useApp()
   const nav = useNavigate()
-  const TOTAL = feedbackCount
+  const TOTAL = list.length
 
   useEffect(() => {
-    getAdminCorrections().then(setList)
-  }, [])
+    getAdminCorrections()
+      .then(setList)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoaded(true))
+    refreshFeedback()
+  }, [refreshFeedback])
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -62,21 +71,64 @@ export default function Feedback() {
   useEffect(() => setShown(PAGE), [q, type, doc, status])
 
   const offList = list.filter((c) => !c.use).length
-  const discarded = HIDDEN_DISCARDED + offList
-  const used = Math.max(0, TOTAL - discarded)
+  const discarded = offList
+  const used = TOTAL - discarded
   const doubts = list.filter((c) => c.doubt).length
   const usedPct = TOTAL ? used / TOTAL : 0
+  const ready = used >= minFeedback
 
-  const setUse = (id: string, use: boolean) => setList((l) => l.map((c) => (c.id === id ? { ...c, use } : c)))
+  // ringkasan dari daftar koreksi di antrean
+  const byType = CELL_TYPES.map((t) => [t, list.filter((c) => c.to === t).length] as const)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+  const maxType = Math.max(1, ...byType.map(([, n]) => n))
+  const doctors = [...new Set(list.map((c) => c.doctor))]
+  const doctorOf = (name: string) => {
+    const i = doctors.indexOf(name)
+    return { initials: feedback?.byDoctor.find((d) => d.name === name)?.initials ?? initialsOf(name), tone: TONES[Math.max(0, i) % TONES.length] }
+  }
+  const byDoctor = doctors.map((name) => ({ name, ...doctorOf(name), n: list.filter((c) => c.doctor === name).length })).sort((a, b) => b.n - a.n)
+
+  const setUse = (id: string, use: boolean) => {
+    setList((l) => l.map((c) => (c.id === id ? { ...c, use } : c)))
+    setDirty(true)
+  }
   const bulk = (use: boolean) => {
     const ids = new Set(filtered.map((c) => c.id))
     setList((l) => l.map((c) => (ids.has(c.id) ? { ...c, use } : c)))
+    setDirty(true)
   }
 
-  const save = () => {
-    setFeedbackUsed(used)
-    setConfirm(false)
-    setSaved(true)
+  /** Semua koreksi di antrean ditandai sudah ditinjau; yang dibuang tidak ikut latih ulang. */
+  const save = async () => {
+    setBusy(true)
+    setSaveErr('')
+    try {
+      await reviewCorrections(list.map((c) => ({ id: c.id, use: c.use })))
+      setList((l) => l.map((c) => ({ ...c, reviewed: true })))
+      setDirty(false)
+      await refreshFeedback()
+      setConfirm(false)
+      setStartErr('')
+      setSaved(true)
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const retrain = async () => {
+    setStarting(true)
+    setStartErr('')
+    try {
+      await startRetraining()
+      await refreshFeedback()
+      nav('/admin/model/latih-ulang')
+    } catch (e) {
+      setStartErr(errMsg(e))
+      setStarting(false)
+    }
   }
 
   const tabs: { v: StatusFilter; label: string; icon: string; n: number }[] = [
@@ -85,6 +137,14 @@ export default function Feedback() {
     { v: 'dibuang', label: 'Dibuang', icon: 'trash', n: offList },
     { v: 'ragu', label: 'Meragukan', icon: 'exclamation', n: doubts },
   ]
+
+  if (!loaded || error)
+    return (
+      <>
+        <PageHeader title="Tinjau Data Feedback" badge={<AdminBadge />} />
+        <div className={cx('card px-6 py-16 text-center', error ? 'text-danger-fg' : 'text-ink-3')}>{error || 'Memuat koreksi…'}</div>
+      </>
+    )
 
   if (TOTAL === 0)
     return (
@@ -95,7 +155,7 @@ export default function Feedback() {
             <Fi name="comment-medical" size={26} />
           </span>
           <h2 className="mt-4 text-[20px] font-semibold">Belum ada koreksi baru</h2>
-          <p className="mt-1 max-w-[420px] text-[14px] text-ink-2">Koreksi dokter sejak model terakhir diaktifkan akan muncul di sini.</p>
+          <p className="mt-1 max-w-[420px] text-[14px] text-ink-2">Koreksi dokter dari pemeriksaan yang sudah difinalisasi dan belum dipakai latih ulang akan muncul di sini.</p>
           <ButtonLink to="/admin/model" variant="outline" className="mt-5 h-11">
             Kembali ke Manajemen Model
           </ButtonLink>
@@ -108,12 +168,18 @@ export default function Feedback() {
       <PageHeader
         title="Tinjau Data Feedback"
         badge={<AdminBadge />}
-        sub={`${TOTAL} koreksi dokter sejak versi v1.2. Pilih koreksi yang layak dipakai untuk latih ulang.`}
+        sub={`${TOTAL} koreksi dokter yang belum dipakai latih ulang. Pilih koreksi yang layak dipakai.`}
         actions={
-          feedbackUsed !== null && (
-            <span className="inline-flex items-center gap-2 rounded-pill bg-ok-bg px-3.5 py-2 text-[13px] font-semibold text-ok-fg">
-              <Fi name="badge-check" size={14} /> Tinjauan tersimpan · {feedbackUsed} dipakai
+          dirty ? (
+            <span className="inline-flex items-center gap-2 rounded-pill bg-warn-bg px-3.5 py-2 text-[13px] font-semibold text-warn-fg">
+              <Fi name="exclamation" size={14} /> Perubahan belum disimpan
             </span>
+          ) : (
+            feedbackUsed !== null && (
+              <span className="inline-flex items-center gap-2 rounded-pill bg-ok-bg px-3.5 py-2 text-[13px] font-semibold text-ok-fg">
+                <Fi name="badge-check" size={14} /> Tinjauan tersimpan · {feedbackUsed} dipakai
+              </span>
+            )
           )
         }
       />
@@ -121,10 +187,10 @@ export default function Feedback() {
       <PipelineStrip current={1} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard accent icon="comment-medical" label="Total koreksi" value={TOTAL} hint="Sejak v1.2 diaktifkan" />
+        <StatCard accent icon="comment-medical" label="Total koreksi" value={TOTAL} hint="Belum dipakai latih ulang" />
         <StatCard icon="check" iconTone="bg-primary-soft text-primary" label="Dipakai" value={used} valueClass="text-primary" hint={`${Math.round(usedPct * 100)}% dari total`} />
         <StatCard icon="trash" iconTone="bg-abnormal-bg text-abnormal-strong" label="Dibuang" value={discarded} valueClass="text-abnormal-strong" hint="Tidak ikut latih ulang" />
-        <StatCard icon="exclamation" iconTone="bg-warn-bg text-warn-fg" label="Perlu perhatian" value={doubts} valueClass="text-warn-fg" hint="Berbeda antar dokter" />
+        <StatCard icon="exclamation" iconTone="bg-warn-bg text-warn-fg" label="Perlu perhatian" value={doubts} valueClass="text-warn-fg" hint="Ditandai meragukan" />
       </div>
 
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_340px]">
@@ -154,8 +220,7 @@ export default function Feedback() {
               align="right"
               options={[
                 { value: 'Semua dokter', label: 'Semua dokter', icon: 'users' },
-                { value: 'dr. Rina', label: 'dr. Rina', icon: 'user-md', count: list.filter((c) => c.doctor === 'dr. Rina').length },
-                { value: 'dr. Bayu', label: 'dr. Bayu', icon: 'user-md', count: list.filter((c) => c.doctor === 'dr. Bayu').length },
+                ...doctors.map((d) => ({ value: d, label: d, icon: 'user-md', count: list.filter((c) => c.doctor === d).length })),
               ]}
             />
           </div>
@@ -245,9 +310,7 @@ export default function Feedback() {
 
                 <div className="mt-auto flex items-center justify-between gap-2 pt-4">
                   <span className="flex items-center gap-2 text-[12.5px] text-ink-2">
-                    <span className={cx('grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold', c.doctor === 'dr. Rina' ? 'bg-ok-bg text-ok-fg' : 'bg-primary-soft text-primary-dark')}>
-                      {c.doctor === 'dr. Rina' ? 'RL' : 'BW'}
-                    </span>
+                    <span className={cx('grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold', doctorOf(c.doctor).tone)}>{doctorOf(c.doctor).initials}</span>
                     {c.doctor}
                   </span>
                   <div className="flex rounded-pill bg-[#EEF0F4] p-0.5" role="radiogroup" aria-label={`Pakai koreksi ${c.rm} sel ${c.cell}`}>
@@ -281,7 +344,7 @@ export default function Feedback() {
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <span className="text-[13.5px] text-ink-2">
-              Menampilkan {Math.min(shown, filtered.length)} contoh dari {TOTAL} koreksi
+              Menampilkan {Math.min(shown, filtered.length)} dari {filtered.length} koreksi
             </span>
             {shown < filtered.length && (
               <PillAction icon="angle-small-down" tone="neutral" onClick={() => setShown((s) => s + PAGE)}>
@@ -304,12 +367,13 @@ export default function Feedback() {
                 <div className="flex items-center gap-2">
                   <span className="h-2.5 w-2.5 rounded-full bg-[#FDBA74]" /> <b className="font-semibold">{discarded}</b> dibuang
                 </div>
-                <div className="text-[12.5px] text-ink-3">+ 4.049 sel SIPaKMeD</div>
+                {model?.data && <div className="text-[12.5px] text-ink-3">+ data latih asli: {model.data}</div>}
               </div>
             </div>
 
             <div className="mt-6 text-[13px] font-semibold text-ink-2">Koreksi per jenis sel</div>
             <div className="mt-2.5 space-y-2.5">
+              {byType.length === 0 && <p className="text-[13px] text-ink-3">Belum ada.</p>}
               {byType.map(([t, n]) => (
                 <div key={t}>
                   <div className="flex justify-between text-[13px]">
@@ -317,7 +381,7 @@ export default function Feedback() {
                     <b className="font-semibold">{n}</b>
                   </div>
                   <div className="mt-1 h-[6px] overflow-hidden rounded-pill bg-[#EEF0F4]">
-                    <div className="h-full origin-left animate-[grow_.8s_ease-out_both] rounded-pill bg-primary" style={{ width: `${(n / 31) * 100}%` }} />
+                    <div className="h-full origin-left animate-[grow_.8s_ease-out_both] rounded-pill bg-primary" style={{ width: `${(n / maxType) * 100}%` }} />
                   </div>
                 </div>
               ))}
@@ -339,9 +403,11 @@ export default function Feedback() {
             <div className="flex items-center gap-2 text-[13px] font-semibold text-lime-ink">
               <Fi name="info" size={13} /> Catatan
             </div>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">Koreksi terbanyak pada Metaplastic dan Parabasal, sesuai jurnal yang menyebut keduanya sulit dibedakan.</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">
+              {byType.length > 1 ? `Koreksi terbanyak pada ${byType[0][0]} dan ${byType[1][0]}. ` : ''}Latih ulang butuh minimal {minFeedback} koreksi yang dipakai; sekarang {used}.
+            </p>
             <Button className="mt-4 h-12 w-full gap-2" onClick={() => setConfirm(true)}>
-              <Fi name="disk" size={15} /> Simpan & lanjut latih ulang
+              <Fi name="disk" size={15} /> Simpan tinjauan
             </Button>
           </section>
         </aside>
@@ -349,12 +415,13 @@ export default function Feedback() {
 
       <ConfirmDialog
         open={confirm}
-        onClose={() => setConfirm(false)}
+        onClose={() => !busy && setConfirm(false)}
         onConfirm={save}
+        busy={busy}
         icon="list-check"
         tone="primary"
         title="Simpan hasil tinjauan?"
-        sub="Koreksi yang dipakai akan digabung dengan dataset SIPaKMeD untuk latih ulang."
+        sub="Koreksi yang dipakai akan diekspor sebagai dataset feedback dan hanya ditambahkan ke data latih saat latih ulang."
         confirmLabel="Simpan tinjauan"
       >
         <div className="grid grid-cols-2 gap-2.5">
@@ -372,30 +439,33 @@ export default function Feedback() {
             <Fi name="exclamation" size={13} className="mt-0.5" /> Masih ada koreksi meragukan yang ikut dipakai.
           </p>
         )}
+        {saveErr && <p className="mt-3 text-[13px] text-danger-fg">{saveErr}</p>}
       </ConfirmDialog>
 
       <SuccessDialog
         open={saved}
         onClose={() => setSaved(false)}
         title="Tinjauan tersimpan"
-        sub={`${used} koreksi siap dipakai. Lanjutkan ke latih ulang sekarang atau nanti dari Manajemen Model.`}
+        sub={
+          ready
+            ? `${used} koreksi siap dipakai. Buat dataset latih ulang sekarang atau nanti dari Manajemen Model.`
+            : `${used} koreksi dipakai. Latih ulang butuh minimal ${minFeedback} koreksi, jadi kumpulkan ${minFeedback - used} lagi.`
+        }
         actions={
           <>
             <Button variant="outline" onClick={() => nav('/admin/model')}>
               Ke Manajemen Model
             </Button>
-            <Button
-              className="gap-2"
-              onClick={async () => {
-                await startRetraining()
-                nav('/admin/model/latih-ulang')
-              }}
-            >
-              <Fi name="play" size={13} /> Mulai latih ulang
-            </Button>
+            {ready && (
+              <Button className="gap-2" onClick={retrain} disabled={starting}>
+                <Fi name={starting ? 'spinner' : 'play'} size={13} className={starting ? 'spin' : undefined} /> Mulai latih ulang
+              </Button>
+            )}
           </>
         }
-      />
+      >
+        {startErr && <p className="text-[13px] text-danger-fg">{startErr}</p>}
+      </SuccessDialog>
     </>
   )
 }

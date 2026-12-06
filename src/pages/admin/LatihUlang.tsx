@@ -1,337 +1,308 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Button } from '../../components/ui/Button'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Button, ButtonLink, btnClass } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/Card'
+import { Badge, type Tone } from '../../components/ui/Badge'
 import { Fi } from '../../components/ui/Icon'
 import { ConfirmDialog } from '../../components/ui/Overlay'
 import { PipelineStrip } from '../../components/admin/ModelFlow'
 import { cx } from '../../lib/cx'
+import { fmtPct } from '../../lib/cells'
+import { modelLabel } from '../../lib/model'
 import { useApp } from '../../context/AppContext'
+import { cancelRetraining, getModelVersions, getRetrainJobs, startRetraining } from '../../services/api'
+import { errMsg } from '../../services/http'
+import type { ModelVersion, RetrainJob } from '../../types'
 import { AdminBadge } from './ManajemenModel'
 
-const TOTAL = 30
-const START = 16
-const TICK = 850
+const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
+  menunggu_model: { label: 'Menunggu model', tone: 'warn' },
+  selesai: { label: 'Selesai', tone: 'ok' },
+  dibatalkan: { label: 'Dibatalkan', tone: 'neutral' },
+  ditolak: { label: 'Model ditolak', tone: 'abnormal' },
+}
 
-// kurva contoh (persen / loss) per epoch, dengan sedikit "noise" deterministik
-const wob = (e: number, k: number) => Math.sin(e * 1.7 + k) * 0.35
-const trainAcc = (e: number) => 70 + 27.4 * (1 - Math.exp(-e / 4.2)) + wob(e, 1)
-const valAcc = (e: number) => 68 + 28.3 * (1 - Math.exp(-e / 4.6)) + wob(e, 2.4)
-const loss = (e: number) => 1.15 * Math.exp(-e / 5) + 0.09 + Math.abs(wob(e, 0.7)) * 0.04
-const fmt = (n: number, d = 1) => n.toFixed(d).replace('.', ',')
-
+/**
+ * Latih ulang: server menyiapkan dataset feedback (crop + label dokter), pelatihan dijalankan di Colab
+ * karena butuh GPU, lalu bundle versi baru diunggah kembali di Manajemen Model.
+ */
 export default function LatihUlang() {
-  const nav = useNavigate()
-  const { feedbackUsed } = useApp()
-  const fb = feedbackUsed ?? 98
-  const [epoch, setEpoch] = useState(START)
-  const [cancelled, setCancelled] = useState(false)
+  const { model, settings, feedback, minFeedback, refreshFeedback } = useApp()
+  const [jobs, setJobs] = useState<RetrainJob[] | null>(null)
+  const [versions, setVersions] = useState<ModelVersion[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const [askCancel, setAskCancel] = useState(false)
-  const done = epoch >= TOTAL
-  const logRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (done || cancelled) return
-    const t = window.setTimeout(() => setEpoch((e) => e + 1), TICK)
-    return () => window.clearTimeout(t)
-  }, [epoch, done, cancelled])
-
-  const W = 640
-  const H = 220
-  const PAD = 46
-  const x = (e: number) => PAD + ((e - 1) / (TOTAL - 1)) * (W - PAD - 12)
-  const y = (a: number) => H - 22 - ((a - 66) / (100 - 66)) * (H - 40)
-  const pts = (f: (e: number) => number) => Array.from({ length: epoch }, (_, i) => i + 1).map((e) => [x(e), y(f(e))] as const)
-  const line = (p: readonly (readonly [number, number])[]) => p.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join(' ')
-  const tp = pts(trainAcc)
-  const vp = pts(valAcc)
-  const area = `${line(vp)} L${x(epoch).toFixed(1)},${H - 22} L${x(1).toFixed(1)},${H - 22} Z`
-
-  const val = valAcc(epoch)
-  const pct = Math.round((epoch / TOTAL) * 100)
-  const remaining = Math.max(1, Math.round(((TOTAL - epoch) * 40) / 60))
-  const state = cancelled ? 'Dibatalkan' : done ? 'Selesai' : 'Berjalan'
-
-  const logs = useMemo(() => {
-    const l: [string, string, 'info' | 'ok' | 'warn'][] = [
-      ['14.02', `Data dimuat: ${(4049 + fb).toLocaleString('id-ID')} sel (4.049 + ${fb} koreksi)`, 'info'],
-      ['14.03', 'Augmentasi selesai: 16.588 gambar latih', 'info'],
-      ['14.05', 'Pelatihan dimulai · VGG-19 · SGD lr 0,0001', 'info'],
-    ]
-    for (let e = Math.max(1, epoch - 5); e <= epoch; e++) {
-      const mins = 5 + Math.round(e * 0.9)
-      l.push([`14.${String(mins).padStart(2, '0')}`, `Epoch ${String(e).padStart(2, '0')} · acc ${fmt(trainAcc(e))}% · val ${fmt(valAcc(e))}%`, 'info'])
+  const load = useCallback(async () => {
+    try {
+      const [j, v] = await Promise.all([getRetrainJobs(), getModelVersions()])
+      setJobs(j)
+      setVersions(v)
+    } catch (e) {
+      setError(errMsg(e))
+      setJobs((j) => j ?? [])
     }
-    if (done) l.push(['14.33', 'Pelatihan selesai. Menguji pada 810 sel test set…', 'ok'], ['14.34', 'Uji selesai · akurasi 96,4%', 'ok'])
-    if (cancelled) l.push(['—', 'Pelatihan dibatalkan oleh admin.', 'warn'])
-    return l
-  }, [epoch, done, cancelled, fb])
+  }, [])
 
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
-  }, [logs])
+    load()
+    refreshFeedback()
+  }, [load, refreshFeedback])
 
-  const metrics = [
-    { icon: 'chart-line-up', label: 'Akurasi latih', value: `${fmt(trainAcc(epoch))}%`, tone: 'text-primary' },
-    { icon: 'chart-histogram', label: 'Akurasi validasi', value: `${fmt(val)}%`, tone: 'text-abnormal-strong' },
-    { icon: 'arrow-trend-down', label: 'Loss', value: fmt(loss(epoch), 3), tone: 'text-ink' },
-    { icon: 'stopwatch', label: 'Sisa waktu', value: done || cancelled ? '—' : `± ${remaining} mnt`, tone: 'text-ink' },
+  const job = jobs?.find((j) => j.status === 'menunggu_model') ?? null
+  const active = versions.find((v) => v.status === 'Aktif')
+  const candidate = versions.find((v) => v.status === 'Kandidat')
+  const used = feedback?.used ?? 0
+  const ready = !!feedback?.ready
+  const jobName = job?.jobId ?? 'train-…'
+
+  const start = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await startRetraining()
+      await Promise.all([load(), refreshFeedback()])
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cancel = async () => {
+    if (!job) return
+    setBusy(true)
+    setError('')
+    try {
+      await cancelRetraining(job.jobId)
+      await Promise.all([load(), refreshFeedback()])
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(false)
+      setAskCancel(false)
+    }
+  }
+
+  const steps: { icon: string; title: string; desc: ReactNode }[] = [
+    { icon: 'download', title: 'Unduh dataset feedback', desc: 'Zip berisi crop sel resolusi asli, labels.csv (label dokter dan tebakan model lama), dan manifest.json.' },
+    { icon: 'folder', title: 'Simpan ke Google Drive', desc: `Misalnya ke PapSmear_ML/feedback/${jobName}.zip, lalu buka notebook 01 di Colab.` },
+    { icon: 'layers', title: 'Tambahkan ke data latih saja', desc: 'Sel feedback masuk DEV. TEST jangan diubah supaya akurasi versi baru bisa dibandingkan dengan model aktif.' },
+    { icon: 'brain', title: 'Latih ulang & evaluasi', desc: 'Jalankan ulang notebook 03 (latih) dan 04 (evaluasi) seperti biasa.' },
+    {
+      icon: 'box',
+      title: 'Buat bundle',
+      desc: (
+        <code className="mt-1 block overflow-x-auto whitespace-nowrap rounded-[10px] bg-ink px-3 py-2 font-mono text-[12px] text-lime">
+          import_model.py --src … --versi {settings?.versi ?? 2} --version vX.Y --job {jobName} --zip
+        </code>
+      ),
+    },
+    { icon: 'upload', title: 'Unggah & uji', desc: 'Unggah zip bundle di Manajemen Model, lalu putuskan aktif atau tolak di halaman Hasil Uji.' },
   ]
 
   return (
     <>
-      <PageHeader title="Latih Ulang Model" badge={<AdminBadge />} sub="Membuat versi baru v1.3 dari data SIPaKMeD dan koreksi dokter." />
-      <PipelineStrip current={done ? 3 : 2} />
+      <PageHeader
+        title="Latih Ulang Model"
+        badge={<AdminBadge />}
+        sub="Pelatihan berjalan di Google Colab (butuh GPU). Web ini menyiapkan dataset dari koreksi dokter dan menerima model hasilnya."
+      />
+      <PipelineStrip current={candidate ? 3 : 2} />
+      {error && (
+        <p role="alert" className="mb-5 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          <Fi name="exclamation" size={13} /> {error}
+        </p>
+      )}
 
-      {/* ===== Hero progres ===== */}
+      {/* ===== Status job ===== */}
       <section className="relative overflow-hidden rounded-card bg-[linear-gradient(135deg,#0F172A,#1E293B_55%,#172A8F)] p-6 text-white shadow-card">
         <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-primary/40 blur-3xl" />
-        {!done && !cancelled && <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(110deg,transparent_30%,rgba(255,255,255,.06)_50%,transparent_70%)] bg-[length:250%_100%] animate-shimmer" />}
-        <div className="relative grid items-center gap-6 lg:grid-cols-[auto_1fr]">
-          <ProgressRing pct={pct} epoch={epoch} state={state} />
-          <div>
+        <div className="relative flex flex-wrap items-center justify-between gap-6">
+          <div className="min-w-0 max-w-[720px]">
             <div className="flex flex-wrap items-center gap-3">
               <span
                 className={cx(
                   'inline-flex items-center gap-2 rounded-pill px-3 py-1 text-[12.5px] font-semibold',
-                  cancelled ? 'bg-white/10 text-white/70' : done ? 'bg-lime text-ink' : 'bg-white/10 text-white',
+                  candidate && !job ? 'bg-lime text-ink' : 'bg-white/10 text-white',
                 )}
               >
-                {!done && !cancelled && (
+                {job && (
                   <span className="relative flex h-2 w-2">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lime opacity-75" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-lime" />
                   </span>
                 )}
-                {done && <Fi name="check" size={11} />}
-                {state}
+                {job ? 'Menunggu model dari Colab' : candidate ? 'Versi baru sudah diunggah' : 'Belum ada job'}
               </span>
-              <span className="text-[13px] text-white/60">Job train-v1.3 · dimulai 14.05</span>
+              {job && (
+                <span className="text-[13px] text-white/60">
+                  Job {job.jobId} · dibuat {job.createdAt}
+                </span>
+              )}
             </div>
             <h2 className="mt-2 text-[26px] font-semibold tracking-title">
-              {cancelled ? 'Pelatihan dihentikan' : done ? 'Model v1.3 selesai dilatih' : 'Model v1.3 sedang belajar…'}
+              {jobs === null
+                ? 'Memuat…'
+                : job
+                  ? `Dataset ${job.count} koreksi siap dilatih`
+                  : candidate
+                    ? `${candidate.version} menunggu keputusan`
+                    : 'Belum ada latih ulang yang berjalan'}
             </h2>
-            {/* bar epoch tersegmentasi */}
-            <div className="mt-4 flex gap-[3px]">
-              {Array.from({ length: TOTAL }, (_, i) => (
-                <span
-                  key={i}
-                  className={cx(
-                    'h-2.5 flex-1 rounded-[3px] transition-colors duration-500',
-                    i < epoch ? (cancelled ? 'bg-white/40' : 'bg-lime') : 'bg-white/10',
-                    i === epoch - 1 && !done && !cancelled && 'animate-pulse',
-                  )}
-                />
-              ))}
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
-              {metrics.map((m) => (
-                <div key={m.label} className="rounded-[16px] bg-white/[.07] px-3.5 py-3 ring-1 ring-white/10">
-                  <div className="flex items-center gap-1.5 text-[12px] text-white/60">
-                    <Fi name={m.icon} size={12} /> {m.label}
-                  </div>
-                  <div key={m.value} className="mt-0.5 animate-[fade-up_.3s_ease_both] text-[19px] font-bold tabular-nums">
-                    {m.value}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="mt-1 text-[14px] text-white/70">
+              {job
+                ? 'Unduh dataset, latih ulang di Colab, lalu unggah bundle versi baru di Manajemen Model.'
+                : candidate
+                  ? `Akurasi ${fmtPct(candidate.accuracy)} pada test set. Bandingkan dengan model aktif sebelum mengaktifkan.`
+                  : ready
+                    ? `${used} koreksi sudah ditinjau dan siap dikemas menjadi dataset feedback.`
+                    : `Butuh minimal ${minFeedback} koreksi yang sudah ditinjau dan dipakai (sekarang ${used}).`}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            {job ? (
+              <a href={job.datasetUrl} download className={btnClass('lime', 'md', 'h-12 gap-2')}>
+                <Fi name="download" size={15} /> Unduh dataset (.zip)
+              </a>
+            ) : candidate ? (
+              <ButtonLink to={`/admin/model/hasil-uji?versi=${encodeURIComponent(candidate.version)}`} variant="lime" className="h-12 gap-2">
+                Lihat hasil uji <Fi name="arrow-small-right" size={16} />
+              </ButtonLink>
+            ) : (
+              <Button variant="lime" className="h-12 gap-2" disabled={!ready || busy || jobs === null} onClick={start}>
+                <Fi name={busy ? 'spinner' : 'play'} size={14} className={busy ? 'spin' : undefined} /> Buat dataset & mulai
+              </Button>
+            )}
           </div>
         </div>
       </section>
 
-      {done && (
-        <div className="mt-5 flex animate-[fade-up_.4s_ease_both] flex-wrap items-center justify-between gap-4 rounded-card border border-[#D9F08A] bg-lime-soft p-5">
-          <div className="flex items-center gap-3">
-            <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-lime text-ink">
-              <Fi name="badge-check" size={19} />
-            </span>
-            <div>
-              <div className="font-semibold text-ink">Pelatihan & uji selesai</div>
-              <div className="text-[14px] text-lime-ink">Bandingkan hasilnya dengan model aktif sebelum memutuskan aktivasi.</div>
-            </div>
-          </div>
-          <Button className="h-12 gap-2" onClick={() => nav('/admin/model/hasil-uji')}>
-            Lihat hasil uji <Fi name="arrow-small-right" size={16} />
-          </Button>
-        </div>
-      )}
-
-      <div className="mt-5 grid items-stretch gap-5 xl:grid-cols-[1fr_380px]">
-        {/* ===== Grafik ===== */}
-        <section className="card p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="card-title">Kurva akurasi per epoch</h2>
-              <div className="text-[13px] text-ink-3">Diperbarui langsung setiap epoch selesai</div>
-            </div>
-            <div className="flex gap-4 text-[13px] text-ink-2">
-              <span className="flex items-center gap-1.5">
-                <span className="h-[3px] w-4 rounded bg-primary" /> Latih
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-[3px] w-4 rounded bg-abnormal-bar" /> Validasi
-              </span>
-            </div>
-          </div>
-          <div className="mt-4 rounded-[18px] bg-surface p-3">
-            <svg viewBox={`0 0 ${W} ${H}`} className="h-[240px] w-full" role="img" aria-label="Grafik akurasi per epoch">
-              <defs>
-                <linearGradient id="valArea" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="#EA580C" stopOpacity=".22" />
-                  <stop offset="100%" stopColor="#EA580C" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              {[70, 80, 90, 100].map((v) => (
-                <g key={v}>
-                  <line x1={PAD} x2={W - 8} y1={y(v)} y2={y(v)} stroke="#E5E7EB" strokeDasharray="4 4" />
-                  <text x={PAD - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#94A3B8">
-                    {v}%
-                  </text>
-                </g>
-              ))}
-              {[1, 10, 20, 30].map((e) => (
-                <text key={e} x={x(e)} y={H - 4} textAnchor="middle" fontSize="11" fill="#94A3B8">
-                  {e}
-                </text>
-              ))}
-              <path d={area} fill="url(#valArea)" className="transition-all duration-500" />
-              <path d={line(tp)} fill="none" stroke="#2F5BEA" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-              <path d={line(vp)} fill="none" stroke="#EA580C" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-              {/* titik terakhir berdenyut */}
-              {[tp[tp.length - 1], vp[vp.length - 1]].map(([cx_, cy], i) => (
-                <g key={i}>
-                  {!done && !cancelled && (
-                    <circle cx={cx_} cy={cy} r="9" fill={i ? '#EA580C' : '#2F5BEA'} opacity=".25">
-                      <animate attributeName="r" values="5;12;5" dur="1.4s" repeatCount="indefinite" />
-                      <animate attributeName="opacity" values=".35;0;.35" dur="1.4s" repeatCount="indefinite" />
-                    </circle>
-                  )}
-                  <circle cx={cx_} cy={cy} r="4.5" fill="#fff" stroke={i ? '#EA580C' : '#2F5BEA'} strokeWidth="2.5" />
-                </g>
-              ))}
-              {!done && !cancelled && <line x1={x(epoch)} x2={x(epoch)} y1={14} y2={H - 22} stroke="#0F172A" strokeOpacity=".15" strokeDasharray="3 3" />}
-            </svg>
-          </div>
-          <div className="mt-3 flex flex-wrap justify-between gap-2 text-[13px] text-ink-3">
-            <span>Sumbu X: epoch · Sumbu Y: akurasi</span>
-            <span className="font-semibold text-ink-2">
-              Epoch {epoch} · validasi {fmt(val)}%
-            </span>
-          </div>
-        </section>
-
-        {/* ===== Log ===== */}
-        <section className="flex flex-col overflow-hidden rounded-card bg-ink shadow-card">
-          <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
-            <div className="flex items-center gap-2 text-[14px] font-semibold text-white">
-              <Fi name="terminal" size={14} className="text-lime" /> Log pelatihan
-            </div>
-            <div className="flex gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#F87171]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#FBBF24]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#4ADE80]" />
-            </div>
-          </div>
-          <div ref={logRef} className="h-[240px] flex-1 space-y-1.5 overflow-y-auto px-5 py-4 font-mono text-[12.5px] leading-relaxed">
-            {logs.map(([t, m, k], i) => (
-              <div key={`${i}-${m}`} className="animate-[fade-up_.3s_ease_both]">
-                <span className="text-white/35">{t} </span>
-                <span className={k === 'ok' ? 'text-lime' : k === 'warn' ? 'text-[#FCA5A5]' : 'text-white/85'}>{m}</span>
-              </div>
-            ))}
-            {!done && !cancelled && <span className="inline-block h-4 w-2 animate-pulse bg-lime align-middle" />}
-          </div>
-        </section>
-      </div>
-
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1fr_380px]">
+        {/* ===== Langkah di Colab ===== */}
         <section className="card p-6">
-          <h2 className="card-title">Konfigurasi</h2>
-          <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
-            {[
-              ['database', 'Data dasar', 'SIPaKMeD · 4.049 sel'],
-              ['comment-medical', 'Data feedback', `${fb} koreksi dokter`],
-              ['brain', 'Arsitektur', 'CNN VGG-19'],
-              ['expand', 'Ukuran input', '80 × 80 px'],
-              ['refresh', 'Augmentasi', 'Flip horizontal & vertikal'],
-              ['settings-sliders', 'Optimizer', 'SGD · lr 0,0001 · batch 50'],
-            ].map(([ic, k, v]) => (
-              <div key={k} className="flex items-center gap-3 rounded-[16px] bg-surface px-3.5 py-3">
+          <h2 className="card-title">Langkah latih ulang di Colab</h2>
+          <p className="text-[13px] text-ink-3">Panduan lengkap ada di backend/INTEGRASI.md bagian E.</p>
+          <ol className="mt-4 space-y-2.5">
+            {steps.map((s, i) => (
+              <li key={s.title} className="flex gap-3.5 rounded-[16px] bg-surface px-4 py-3">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-white text-primary">
-                  <Fi name={ic} size={15} />
+                  <Fi name={s.icon} size={15} />
                 </span>
-                <div className="min-w-0">
-                  <div className="text-[12px] text-ink-3">{k}</div>
-                  <div className="truncate text-[13.5px] font-semibold">{v}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-semibold text-ink">
+                    {i + 1}. {s.title}
+                  </div>
+                  <div className="text-[13px] leading-snug text-ink-2">{s.desc}</div>
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
-          <p className="mt-4 flex gap-2 text-[13px] text-ink-3">
-            <Fi name="lock" size={13} className="mt-0.5" /> Test set tetap (810 sel) tidak pernah dipakai untuk latihan, jadi perbandingan dengan v1.2 adil.
-          </p>
+          </ol>
         </section>
 
-        <section className="card flex flex-col gap-3 p-6">
-          <h2 className="card-title">Aksi</h2>
-          <Button className="h-12 w-full gap-2" disabled={!done} onClick={() => nav('/admin/model/hasil-uji')}>
-            <Fi name="chart-histogram" size={15} /> {done ? 'Lihat hasil uji' : 'Hasil uji tersedia setelah selesai'}
-          </Button>
-          <Button variant="outline-danger" className="h-12 w-full gap-2" disabled={done || cancelled} onClick={() => setAskCancel(true)}>
-            <Fi name="stop-circle" size={15} /> Batalkan pelatihan
-          </Button>
-          <p className="text-[12.5px] text-ink-3">Model aktif (v1.2) tetap dipakai dokter selama pelatihan berjalan.</p>
-        </section>
+        <aside className="space-y-5">
+          <section className="card p-6">
+            <h2 className="card-title">Konfigurasi</h2>
+            <div className="mt-4 grid gap-2.5">
+              {[
+                ['database', 'Data dasar', active?.data ?? '—'],
+                ['comment-medical', 'Data feedback', job ? `${job.count} koreksi dokter` : `${used} koreksi siap`],
+                ['brain', 'Arsitektur', model?.mode === 'model' ? modelLabel(model) : (active?.modelName ?? '—')],
+                ['expand', 'Ukuran input', '224 × 224 px'],
+              ].map(([ic, k, v]) => (
+                <div key={k} className="flex items-center gap-3 rounded-[16px] bg-surface px-3.5 py-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-white text-primary">
+                    <Fi name={ic} size={15} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12px] text-ink-3">{k}</div>
+                    <div className="text-[13.5px] font-semibold">{v}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-4 flex gap-2 text-[13px] text-ink-3">
+              <Fi name="lock" size={13} className="mt-0.5 shrink-0" />
+              <span>
+                Test set{active?.nTest ? ` (${active.nTest} sel)` : ''} tidak pernah dipakai untuk latihan. Server menolak aktivasi bila test set versi baru berbeda dari{' '}
+                {active?.version ?? 'model aktif'}.
+              </span>
+            </p>
+          </section>
+
+          <section className="card flex flex-col gap-3 p-6">
+            <h2 className="card-title">Aksi</h2>
+            <ButtonLink to="/admin/model" className="h-12 w-full gap-2">
+              <Fi name="upload" size={15} /> Unggah bundle di Manajemen Model
+            </ButtonLink>
+            <Button variant="outline-danger" className="h-12 w-full gap-2" disabled={!job || busy} onClick={() => setAskCancel(true)}>
+              <Fi name="stop-circle" size={15} /> Batalkan job
+            </Button>
+            <p className="text-[12.5px] text-ink-3">Model aktif ({active?.version ?? '—'}) tetap dipakai dokter selama latih ulang di Colab.</p>
+          </section>
+        </aside>
       </div>
+
+      {/* ===== Riwayat job ===== */}
+      <section className="card mt-5 p-6">
+        <h2 className="card-title">Riwayat job latih ulang</h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Job</th>
+                <th>Dibuat</th>
+                <th>Koreksi</th>
+                <th>Status</th>
+                <th>Versi hasil</th>
+                <th className="text-right">Dataset</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobs?.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-ink-3">
+                    Belum ada job latih ulang.
+                  </td>
+                </tr>
+              )}
+              {jobs?.map((j) => {
+                const st = JOB_STATUS[j.status] ?? { label: j.status, tone: 'neutral' as Tone }
+                return (
+                  <tr key={j.jobId}>
+                    <td className="font-semibold">{j.jobId}</td>
+                    <td className="whitespace-nowrap">{j.createdAt}</td>
+                    <td>{j.count}</td>
+                    <td>
+                      <Badge tone={st.tone}>{st.label}</Badge>
+                    </td>
+                    <td>{j.resultVersion ?? '—'}</td>
+                    <td className="text-right">
+                      <a href={j.datasetUrl} download className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-primary hover:underline">
+                        <Fi name="download" size={12} /> .zip
+                      </a>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <ConfirmDialog
         open={askCancel}
-        onClose={() => setAskCancel(false)}
-        onConfirm={() => {
-          setAskCancel(false)
-          setCancelled(true)
-          setTimeout(() => nav('/admin/model'), 1400)
-        }}
+        onClose={() => !busy && setAskCancel(false)}
+        onConfirm={cancel}
+        busy={busy}
         tone="danger"
         icon="stop-circle"
         confirmVariant="danger"
-        title="Batalkan pelatihan?"
-        sub={`Progres epoch ${epoch} dari ${TOTAL} akan hilang dan harus diulang dari awal. Model aktif tidak berubah.`}
+        title="Batalkan job latih ulang?"
+        sub={`Koreksi di ${job?.jobId ?? 'job ini'} kembali ke antrean dan bisa dipakai di putaran berikutnya. Model aktif tidak berubah.`}
         confirmLabel="Ya, batalkan"
-        cancelLabel="Lanjutkan pelatihan"
+        cancelLabel="Tidak"
       />
     </>
-  )
-}
-
-function ProgressRing({ pct, epoch, state }: { pct: number; epoch: number; state: string }) {
-  const r = 62
-  const c = 2 * Math.PI * r
-  return (
-    <div className="relative grid h-[156px] w-[156px] place-items-center">
-      <svg viewBox="0 0 156 156" className={cx('absolute inset-0 -rotate-90')}>
-        <circle cx="78" cy="78" r={r} fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="12" />
-        <circle
-          cx="78"
-          cy="78"
-          r={r}
-          fill="none"
-          stroke={state === 'Dibatalkan' ? 'rgba(255,255,255,.4)' : '#C6F135'}
-          strokeWidth="12"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct / 100)}
-          className="transition-[stroke-dashoffset] duration-700 ease-out"
-        />
-      </svg>
-      {state === 'Berjalan' && <span className="absolute inset-3 animate-spin-slow rounded-full border-2 border-dashed border-white/15" />}
-      <div className="text-center">
-        <div className={cx('font-bold leading-none tabular-nums', pct >= 100 ? 'text-[28px]' : 'text-[32px]')}>{pct}%</div>
-        <div className="mt-1 text-[12px] text-white/60">
-          epoch {epoch}/{TOTAL}
-        </div>
-      </div>
-    </div>
   )
 }

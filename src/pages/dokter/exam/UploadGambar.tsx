@@ -1,70 +1,96 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, btnClass } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { Badge } from '../../../components/ui/Badge'
 import { Stepper } from '../../../components/ui/Stepper'
 import { Fi } from '../../../components/ui/Icon'
+import { Toast } from '../../../components/ui/Misc'
 import { cx } from '../../../lib/cx'
+import { useToast } from '../../../lib/useToast'
 import { useApp, type UploadedFile } from '../../../context/AppContext'
-import { InfoBar, useExamDraft } from './shared'
+import { deleteImage, uploadImage } from '../../../services/api'
+import { errMsg } from '../../../services/http'
+import { EXAM_PATH, InfoBar, useExamDraft } from './shared'
 
 const MAX_MB = 20
 const MIN_SIDE = 1024
+const MAX_FILES = 20
 const OK_EXT = ['bmp', 'jpg', 'jpeg', 'png']
 
-function readImage(file: File): Promise<{ w: number; h: number; url: string }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file)
-    const im = new Image()
-    im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight, url })
-    im.onerror = () => resolve({ w: 0, h: 0, url })
-    im.src = url
-  })
+/** Cek cepat di browser (format & ukuran) supaya file yang pasti ditolak tidak perlu dikirim. Keputusan akhir dari server. */
+function quickReject(f: File): UploadedFile | null {
+  const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
+  const formatOk = OK_EXT.includes(ext)
+  const sizeMb = Math.round((f.size / 1024 / 1024) * 10) / 10
+  const sizeOk = f.size <= MAX_MB * 1024 * 1024
+  if (formatOk && sizeOk) return null
+  return {
+    id: crypto.randomUUID(),
+    name: f.name,
+    width: 0,
+    height: 0,
+    sizeMb,
+    status: 'Ditolak',
+    reason: !formatOk ? 'Format tidak didukung. Gunakan BMP, JPG, atau PNG.' : `Ukuran file melebihi ${MAX_MB} MB.`,
+    sharp: true,
+    formatOk,
+    sizeOk,
+    resOk: true,
+  }
 }
 
 export default function UploadGambar() {
   const draft = useExamDraft()
   const { setExam } = useApp()
   const nav = useNavigate()
+  const toast = useToast()
   const [files, setFiles] = useState<UploadedFile[]>(draft.files)
+  const [uploading, setUploading] = useState<{ key: string; name: string }[]>([])
   const [drag, setDrag] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const p = draft.patient!
+  const examId = draft.examId!
+
+  // daftar file ikut disimpan di draf (dipakai langkah Pilih Sel)
+  useEffect(() => {
+    setExam((d) => ({ ...d, files }))
+  }, [files, setExam])
 
   const addFiles = async (list: FileList | null) => {
     if (!list) return
-    const added: UploadedFile[] = []
-    for (const f of Array.from(list)) {
-      const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
-      const formatOk = OK_EXT.includes(ext)
-      const sizeMb = Math.round((f.size / 1024 / 1024) * 10) / 10
-      const sizeOk = sizeMb <= MAX_MB
-      const { w, h, url } = formatOk ? await readImage(f) : { w: 0, h: 0, url: '' }
-      const resOk = Math.max(w, h) >= MIN_SIDE
-      const reason = !formatOk
-        ? 'Format tidak didukung. Gunakan BMP, JPG, atau PNG.'
-        : !sizeOk
-          ? `Ukuran file melebihi ${MAX_MB} MB.`
-          : !resOk
-            ? `Resolusi terlalu kecil. Sisi terpanjang minimal ${MIN_SIDE} px.`
-            : undefined
-      added.push({
-        id: crypto.randomUUID(),
-        name: f.name,
-        width: w,
-        height: h,
-        sizeMb,
-        preview: url || undefined,
-        status: reason ? 'Ditolak' : 'Valid',
-        reason,
-        sharp: true,
-        formatOk,
-        sizeOk,
-        resOk,
-      })
+    const room = MAX_FILES - files.filter((f) => f.status === 'Valid').length - uploading.length
+    const all = Array.from(list)
+    if (all.length > room) toast.fire(`Maksimal ${MAX_FILES} gambar per pemeriksaan. ${Math.max(0, room)} file pertama yang diupload.`)
+    for (const f of all.slice(0, Math.max(0, room))) {
+      const local = quickReject(f)
+      if (local) {
+        setFiles((cur) => [...cur, local])
+        continue
+      }
+      const key = crypto.randomUUID()
+      setUploading((u) => [...u, { key, name: f.name }])
+      try {
+        const res = await uploadImage(examId, f)
+        setFiles((cur) => [...cur, res])
+      } catch (e) {
+        toast.fire(`${f.name}: ${errMsg(e)}`)
+      } finally {
+        setUploading((u) => u.filter((x) => x.key !== key))
+      }
     }
-    setFiles((cur) => [...cur, ...added])
+  }
+
+  const removeFile = async (f: UploadedFile) => {
+    if (f.status === 'Valid') {
+      try {
+        await deleteImage(examId, f.id)
+      } catch (e) {
+        toast.fire(errMsg(e))
+        return
+      }
+    }
+    setFiles((l) => l.filter((x) => x.id !== f.id))
   }
 
   const onDrop = (e: DragEvent) => {
@@ -75,6 +101,7 @@ export default function UploadGambar() {
 
   const valid = files.filter((f) => f.status === 'Valid')
   const n = files.length
+  const blurry = files.filter((f) => f.status === 'Valid' && !f.sharp)
   const checks = [
     { icon: 'picture', ok: files.every((f) => f.formatOk), t: 'Format file didukung', d: `${files.filter((f) => f.formatOk).length} dari ${n} file` },
     { icon: 'database', ok: files.every((f) => f.sizeOk), t: `Ukuran file di bawah ${MAX_MB} MB`, d: `${files.filter((f) => f.sizeOk).length} dari ${n} file` },
@@ -84,13 +111,19 @@ export default function UploadGambar() {
       t: `Resolusi minimal ${MIN_SIDE} px`,
       d: files.every((f) => f.resOk) ? `${n} dari ${n} file` : files.filter((f) => !f.resOk).map((f) => `${f.name} gagal (${f.width} × ${f.height} px)`).join(', '),
     },
-    { icon: 'eye', ok: files.every((f) => f.sharp), t: 'Gambar cukup tajam', d: 'Tidak ada gambar buram' },
+    {
+      icon: 'eye',
+      ok: blurry.length === 0,
+      t: 'Gambar cukup tajam',
+      d: blurry.length ? `${blurry.map((f) => f.name).join(', ')} tampak buram. Boleh lanjut, tapi sebaiknya foto ulang.` : 'Tidak ada gambar buram',
+    },
   ]
   const totalMb = files.reduce((a, f) => a + f.sizeMb, 0)
+  const busy = uploading.length > 0
 
   const next = () => {
-    setExam((d) => ({ ...d, patient: p, files }))
-    nav('/dokter/pemeriksaan-baru/pilih-sel')
+    setExam((d) => ({ ...d, files }))
+    nav(EXAM_PATH.pick)
   }
 
   return (
@@ -102,7 +135,7 @@ export default function UploadGambar() {
           { icon: 'user', label: 'Pasien', value: p.name },
           { icon: 'id-badge', label: 'No. rekam medis', value: p.id },
           { icon: 'cake-birthday', label: 'Usia', value: `${p.age} tahun` },
-          { icon: 'calendar', label: 'Tanggal periksa', value: '4 Des 2026' },
+          { icon: 'calendar', label: 'Tanggal periksa', value: draft.date || '-' },
         ]}
         action={{ label: 'Ganti pasien', to: '/dokter/pemeriksaan-baru', icon: 'user-pen' }}
       />
@@ -190,8 +223,16 @@ export default function UploadGambar() {
             ))}
           </ul>
           <div className="mt-auto pt-5">
-            <Button className="h-12 w-full" disabled={valid.length === 0} onClick={next}>
-              Lanjut: pilih sel ({valid.length} gambar) <Fi name="arrow-small-right" size={18} />
+            <Button className="h-12 w-full" disabled={valid.length === 0 || busy} onClick={next}>
+              {busy ? (
+                <>
+                  <Fi name="spinner" className="spin" /> Mengupload {uploading.length} file…
+                </>
+              ) : (
+                <>
+                  Lanjut: pilih sel ({valid.length} gambar) <Fi name="arrow-small-right" size={18} />
+                </>
+              )}
             </Button>
             <p className="mt-2.5 text-center text-[12px] text-ink-3">File yang ditolak tidak ikut dianalisis.</p>
           </div>
@@ -201,7 +242,7 @@ export default function UploadGambar() {
       {/* daftar file */}
       <Card className="mt-5">
         <div className="flex items-center justify-between">
-          <h3 className="card-title">File diupload ({files.length})</h3>
+          <h3 className="card-title">File diupload ({files.length + uploading.length})</h3>
           {files.some((f) => f.status === 'Ditolak') && (
             <button
               onClick={() => setFiles((l) => l.filter((x) => x.status === 'Valid'))}
@@ -211,10 +252,21 @@ export default function UploadGambar() {
             </button>
           )}
         </div>
-        {files.length === 0 ? (
+        {files.length === 0 && !busy ? (
           <p className="mt-6 py-6 text-center text-[14px] text-ink-3">Belum ada file. Upload minimal satu gambar lapang pandang.</p>
         ) : (
           <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {uploading.map((u) => (
+              <div key={u.key} className="overflow-hidden rounded-[20px] border border-line bg-white">
+                <div className="grid h-[120px] place-items-center bg-surface text-ink-3">
+                  <Fi name="spinner" size={24} className="spin" />
+                </div>
+                <div className="px-4 py-3">
+                  <div className="truncate text-[15px] font-semibold text-ink">{u.name}</div>
+                  <div className="text-[13px] text-ink-3">Mengupload & memeriksa kualitas…</div>
+                </div>
+              </div>
+            ))}
             {files.map((f) => {
               const bad = f.status === 'Ditolak'
               return (
@@ -235,7 +287,7 @@ export default function UploadGambar() {
                     </span>
                     <button
                       aria-label={`Hapus ${f.name}`}
-                      onClick={() => setFiles((l) => l.filter((x) => x.id !== f.id))}
+                      onClick={() => removeFile(f)}
                       className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-ink-2 shadow-card transition hover:bg-danger-fg hover:text-white"
                     >
                       <Fi name="trash" size={13} />
@@ -245,7 +297,7 @@ export default function UploadGambar() {
                     <div className="truncate text-[15px] font-semibold text-ink">{f.name}</div>
                     <div className="text-[13px] text-ink-3">
                       {f.width ? `${f.width} × ${f.height} px · ` : ''}
-                      {f.sizeMb.toLocaleString('id-ID')} MB{!bad && ' · fokus baik'}
+                      {f.sizeMb.toLocaleString('id-ID')} MB{!bad && (f.sharp ? ' · fokus baik' : ' · tampak buram')}
                     </div>
                     {bad && <div className="mt-1 text-[13px] text-danger-fg">{f.reason}</div>}
                   </div>
@@ -255,6 +307,7 @@ export default function UploadGambar() {
           </div>
         )}
       </Card>
+      <Toast show={toast.show}>{toast.msg}</Toast>
     </>
   )
 }

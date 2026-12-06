@@ -53,7 +53,7 @@ const StepNum = ({ n }: { n: number }) => <span className="grid h-10 w-10 place-
 const steps: ExpandItem[] = [
   ['Pilih pasien', 'Data pasien', 'Cari pasien yang sudah terdaftar atau tambah pasien baru. Nomor rekam medis dibuat otomatis.', img.tabungDarah],
   ['Upload gambar', 'Lapang pandang', 'Upload foto pap smear dari mikroskop. Sistem mengecek format, ukuran, resolusi, dan ketajaman gambar.', img.smear001],
-  ['Pilih sel', 'Crop 80×80', 'Tandai sel yang mau diperiksa. Setiap sel dipotong otomatis menjadi gambar kecil 80×80 piksel.', img.selParabasal],
+  ['Pilih sel', 'Crop 224×224', 'Tandai sel yang mau diperiksa. Setiap sel dipotong otomatis dari gambar asli lalu diubah menjadi 224×224 piksel.', img.selParabasal],
   ['Model menganalisis', 'CNN', 'Model menebak jenis tiap sel lengkap dengan persentase keyakinan dan heatmap yang menunjukkan alasannya.', img.mikroskop],
   ['Dokter memverifikasi', 'Keputusan dokter', 'Dokter setuju atau mengoreksi tiap tebakan. Koreksi masuk dataset untuk melatih ulang model.', img.penelitiPipet],
 ].map(([title, tag, desc, image], i) => ({
@@ -177,7 +177,7 @@ const features = [
 ]
 
 const layers = [
-  { k: 'Input', t: 'Gambar sel', d: '80×80 piksel, 3 warna' },
+  { k: 'Input', t: 'Gambar sel', d: '224×224 piksel, 3 warna' },
   { k: 'Lapisan 1', t: 'Konvolusi', d: 'Mengenali tepi dan tekstur' },
   { k: 'Lapisan 2', t: 'Pooling', d: 'Merangkum ciri penting' },
   { k: 'Lapisan 3', t: 'Lapisan penuh', d: 'Menggabungkan semua ciri' },
@@ -269,7 +269,7 @@ export default function Landing() {
             </div>
             <div className="absolute bottom-5 left-5 right-5 text-white">
               <div className="text-[13px] text-white/85">Dari gambar lapang pandang</div>
-              <div className="mt-0.5 text-[20px] font-semibold">Tiap sel dipotong 80×80 lalu dianalisis</div>
+              <div className="mt-0.5 text-[20px] font-semibold">Tiap sel dipotong, diubah ke 224×224, lalu dianalisis</div>
             </div>
           </div>
           <div className="flex min-h-[220px] flex-col justify-between rounded-panel bg-lime p-6">

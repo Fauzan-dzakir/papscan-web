@@ -1,29 +1,68 @@
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PillAction } from '../../components/ui/Dropdown'
 import { Card, PageHeader } from '../../components/ui/Card'
 import { Badge, ResultBadge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
+import { Fi } from '../../components/ui/Icon'
 import { CellThumb } from '../../components/ui/Misc'
 import { cx } from '../../lib/cx'
-import { cells } from '../../lib/images'
-import { corrected, lowConfidence, unverified } from '../../mocks/exams'
 import { useApp } from '../../context/AppContext'
+import { getReviewQueues } from '../../services/api'
+import { errMsg } from '../../services/http'
+import type { ReviewQueues } from '../../types'
+import { EXAM_PATH } from './exam/shared'
 
 type Tab = 'belum' | 'rendah' | 'dikoreksi'
 
 export default function Review() {
   const [sp, setSp] = useSearchParams()
   const tab = (sp.get('tab') as Tab) || 'belum'
-  const { threshold, feedbackCount } = useApp()
+  const { threshold: thr, minFeedback, loadExam, refreshReviewCount } = useApp()
+  const nav = useNavigate()
+  const [q, setQ] = useState<ReviewQueues | null>(null)
+  const [error, setError] = useState('')
+  const [opening, setOpening] = useState<string | null>(null)
+
+  useEffect(() => {
+    getReviewQueues()
+      .then(setQ)
+      .catch((e) => setError(errMsg(e)))
+    refreshReviewCount()
+  }, [refreshReviewCount])
+
+  const threshold = q?.threshold ?? thr
+  const unverified = q?.unverified ?? []
+  const lowConfidence = q?.lowConfidence ?? []
+  const corrected = q?.corrected ?? []
+  const inPool = corrected.filter((c) => c.status === 'Masuk dataset').length
+
+  /** Buka pemeriksaan di halaman Hasil Analisis untuk menentukan jenis sel. */
+  const open = async (examId: string) => {
+    setOpening(examId)
+    try {
+      await loadExam(examId)
+      nav(EXAM_PATH.results)
+    } catch (e) {
+      setError(errMsg(e))
+      setOpening(null)
+    }
+  }
 
   const tabs: { id: Tab; label: string; value: number; hint: string; color: string }[] = [
     { id: 'belum', label: 'Belum diverifikasi', value: unverified.length, hint: 'Pemeriksaan menunggu dokter', color: 'text-abnormal-fg' },
-    { id: 'rendah', label: `Confidence rendah (< ${threshold}%)`, value: lowConfidence.length, hint: 'Sel yang model kurang yakin', color: 'text-abnormal-fg' },
-    { id: 'dikoreksi', label: 'Sudah dikoreksi', value: 23, hint: 'Bulan ini', color: 'text-violet-fg' },
+    { id: 'rendah', label: `Confidence rendah (< ${threshold}%)`, value: lowConfidence.length, hint: 'Sel ragu yang belum dievaluasi', color: 'text-abnormal-fg' },
+    { id: 'dikoreksi', label: 'Sudah dikoreksi', value: corrected.length, hint: 'Dari pemeriksaan yang sudah final', color: 'text-violet-fg' },
   ]
 
   return (
     <>
       <PageHeader title="Review & Evaluasi" sub="Hasil yang perlu dilihat lagi oleh dokter, dan koreksi yang sudah dibuat." />
+      {error && (
+        <p role="alert" className="mb-5 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
+          <Fi name="exclamation" size={13} /> {error}
+        </p>
+      )}
 
       <div role="tablist" className="grid gap-4 md:grid-cols-3">
         {tabs.map((t) => {
@@ -46,7 +85,7 @@ export default function Review() {
 
       {tab === 'rendah' && (
         <div className="mt-5 rounded-card border border-[#FDE68A] bg-[#FFFBEB] px-6 py-4 text-[14px] text-warn-fg">
-          Sel di bawah <b>batas confidence {threshold}%</b> berarti model kurang yakin. Dokter wajib menentukan jenis selnya sendiri. Batas ini diatur oleh admin.
+          Sel di bawah <b>batas confidence {threshold}%</b> berarti model kurang yakin. Dokter wajib menentukan jenis selnya sendiri. Batas ini diatur oleh admin. Sel bertanda <b>skrining</b> ditebak normal, tetapi peluang abnormalnya melewati ambang skrining model.
         </div>
       )}
       {tab === 'dikoreksi' && (
@@ -54,7 +93,9 @@ export default function Review() {
           <span>
             Koreksi dokter otomatis masuk <b>dataset feedback</b> untuk melatih ulang model.
           </span>
-          <span>{feedbackCount} koreksi terkumpul untuk latih ulang berikutnya (minimal 100)</span>
+          <span>
+            {inPool} koreksi terkumpul untuk latih ulang berikutnya (minimal {minFeedback})
+          </span>
         </div>
       )}
 
@@ -77,6 +118,13 @@ export default function Review() {
                   </tr>
                 </thead>
                 <tbody>
+                  {q && unverified.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-ink-3">
+                        Semua pemeriksaan sudah diverifikasi.
+                      </td>
+                    </tr>
+                  )}
                   {unverified.map((r) => (
                     <tr key={r.id}>
                       <td>{r.date}</td>
@@ -116,12 +164,24 @@ export default function Review() {
                   </tr>
                 </thead>
                 <tbody>
+                  {q && lowConfidence.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-ink-3">
+                        Tidak ada sel ragu yang menunggu evaluasi.
+                      </td>
+                    </tr>
+                  )}
                   {lowConfidence.map((r) => (
-                    <tr key={r.exam + r.cell}>
+                    <tr key={`${r.exam}-${r.cell}`}>
                       <td className="py-3">
                         <span className="flex items-center gap-2.5">
-                          <CellThumb src={cells[r.img]} size={44} />
+                          <CellThumb src={r.img} size={44} />
                           Sel {r.cell}
+                          {r.flagged && (
+                            <Badge size="sm" tone="abnormal">
+                              skrining
+                            </Badge>
+                          )}
                         </span>
                       </td>
                       <td>
@@ -134,14 +194,14 @@ export default function Review() {
                           <span className="h-2 w-[145px] overflow-hidden rounded-pill bg-[#EEF0F4]">
                             <span className="block h-full rounded-pill bg-warn-bar" style={{ width: `${r.conf}%` }} />
                           </span>
-                          <b className="font-semibold text-abnormal-strong">{r.conf}%</b>
+                          <b className={cx('font-semibold', r.conf < threshold ? 'text-abnormal-strong' : 'text-ink')}>{r.conf}%</b>
                         </span>
                       </td>
                       <td>{r.second}</td>
                       <td>
-                        <PillAction to="/dokter/pemeriksaan-baru/hasil-analisis" icon="pencil">
-                          Tentukan
-                        </PillAction>
+                        <Button variant="outline" className="h-9 gap-1.5 px-3.5 text-[13px]" disabled={opening !== null} onClick={() => open(r.exam)}>
+                          <Fi name={opening === r.exam ? 'spinner' : 'pencil'} size={13} className={opening === r.exam ? 'spin' : undefined} /> Tentukan
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -167,8 +227,15 @@ export default function Review() {
                   </tr>
                 </thead>
                 <tbody>
+                  {q && corrected.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-ink-3">
+                        Belum ada koreksi dari pemeriksaan yang sudah final.
+                      </td>
+                    </tr>
+                  )}
                   {corrected.map((r) => (
-                    <tr key={r.date + r.patient}>
+                    <tr key={`${r.exam}-${r.cell}`}>
                       <td>{r.date}</td>
                       <td className="font-semibold">{r.patient}</td>
                       <td>Sel {r.cell}</td>

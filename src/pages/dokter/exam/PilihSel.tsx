@@ -4,52 +4,46 @@ import { Button } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { Stepper } from '../../../components/ui/Stepper'
 import { Fi } from '../../../components/ui/Icon'
-import { CellThumb, CropThumb } from '../../../components/ui/Misc'
+import { CellThumb, CropThumb, Toast } from '../../../components/ui/Misc'
 import { cx } from '../../../lib/cx'
+import { useToast } from '../../../lib/useToast'
 import { useApp } from '../../../context/AppContext'
-import { detectedCells, type PickedCell } from '../../../mocks/analysis'
-import { InfoBar, useExamDraft } from './shared'
+import { detectCells } from '../../../services/api'
+import { errMsg } from '../../../services/http'
+import type { PickedCell } from '../../../types'
+import { EXAM_PATH, InfoBar, useExamDraft } from './shared'
 
 const MIN_SIZE = 3
 const MAX_SIZE = 30
-
-function cropTo80(src: string, x: number, y: number, sizePct: number): Promise<string> {
-  return new Promise((resolve) => {
-    const im = new Image()
-    im.onload = () => {
-      const s = (sizePct / 100) * im.naturalWidth
-      const cx0 = (x / 100) * im.naturalWidth - s / 2
-      const cy0 = (y / 100) * im.naturalHeight - s / 2
-      const c = document.createElement('canvas')
-      c.width = c.height = 160
-      c.getContext('2d')!.drawImage(im, cx0, cy0, s, s, 0, 0, 160, 160)
-      resolve(c.toDataURL('image/jpeg', 0.9))
-    }
-    im.onerror = () => resolve('')
-    im.src = src
-  })
-}
+const MAX_CELLS = 60
 
 type Drag = { id: number; kind: 'move' | 'resize'; sx: number; sy: number; ox: number; oy: number; os: number; dirX: number; dirY: number; moved: boolean }
 
 export default function PilihSel() {
   const draft = useExamDraft()
-  const { setExam } = useApp()
+  const { setExam, model } = useApp()
   const nav = useNavigate()
+  const toast = useToast()
   const p = draft.patient!
+  const examId = draft.examId!
   const fields = draft.files.filter((f) => f.status === 'Valid')
   const [fi, setFi] = useState(0)
   const [mode, setMode] = useState<'auto' | 'manual'>('auto')
   const [cells, setCells] = useState<PickedCell[]>(() => {
-    // sel terdeteksi otomatis hanya tersedia untuk gambar contoh 001/002
     const ids = fields.map((f) => f.id)
-    const base = draft.picked.length ? draft.picked : detectedCells
-    return base.filter((c) => ids.includes(c.field)).map((c) => ({ ...c, selected: true }))
+    return draft.picked.filter((c) => ids.includes(c.field))
   })
   const [hover, setHover] = useState<number | null>(null)
   const [active, setActive] = useState<number | null>(null)
+  const [detecting, setDetecting] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
+  const tried = useRef(new Set<string>())
+  const cellsRef = useRef(cells)
+  cellsRef.current = cells
+
+  // kotak yang sedang dikerjakan disimpan di draf saat pindah halaman
+  useEffect(() => () => setExam((d) => ({ ...d, picked: cellsRef.current })), [setExam])
 
   const field = fields[fi]
   const aspect = field ? field.width / field.height : 4 / 3
@@ -75,19 +69,34 @@ export default function PilihSel() {
     return { x: Math.min(100 - hw, Math.max(hw, x)), y: Math.min(100 - hh, Math.max(hh, y)) }
   }
 
-  const autoDetect = () => {
+  /** Usulan kotak sel dari server (pengolahan citra klasik); dokter tetap memeriksa dan merapikan. */
+  const autoDetect = async (force = true) => {
     setMode('auto')
     setActive(null)
-    if (!field || fieldCells.some((c) => !c.manual)) return
-    // gambar dari dokter: buat kandidat sel contoh (nanti diganti hasil detektor backend)
-    const pts = [
-      [32, 40],
-      [58, 62],
-      [74, 30],
-    ]
-    let id = Math.max(0, ...cells.map((c) => c.id)) + 1
-    setCells((cur) => [...cur, ...pts.map(([x, y]) => ({ id: id++, field: field.id, x, y, size: 9, selected: true, manual: true }))])
+    if (!field || detecting || cellsRef.current.some((c) => c.field === field.id && !c.manual)) return
+    if (!force && tried.current.has(field.id)) return
+    tried.current.add(field.id)
+    setDetecting(true)
+    try {
+      const start = Math.max(0, ...cellsRef.current.map((c) => c.id)) + 1
+      const found = await detectCells(examId, field.id, start)
+      if (!found.length) toast.fire('Tidak ada sel yang terdeteksi otomatis. Tambahkan kotak dengan Crop manual.')
+      setCells((cur) => {
+        let id = Math.max(0, ...cur.map((c) => c.id)) + 1
+        return [...cur, ...found.map((c) => ({ ...c, id: id++, selected: true, manual: false }))]
+      })
+    } catch (e) {
+      toast.fire(errMsg(e))
+    } finally {
+      setDetecting(false)
+    }
   }
+
+  // lapang pandang yang belum punya kotak: langsung jalankan deteksi otomatis sekali
+  useEffect(() => {
+    if (mode === 'auto' && field && !cellsRef.current.some((c) => c.field === field.id)) autoDetect(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [field?.id])
 
   const onImageClick = (e: MouseEvent<HTMLDivElement>) => {
     if (!field) return
@@ -172,12 +181,12 @@ export default function PilihSel() {
     return f ? f.width / f.height : 4 / 3
   }
 
-  const analyze = async () => {
-    const chosen = await Promise.all(
-      cells.filter((c) => c.selected).map(async (c) => (c.img ? c : { ...c, img: await cropTo80(srcOf(c.field), c.x, c.y, c.size) })),
-    )
-    setExam((d) => ({ ...d, patient: p, files: draft.files, picked: chosen, results: [], evals: {} }))
-    nav('/dokter/pemeriksaan-baru/proses-analisis')
+  // server memotong kotak dari gambar asli resolusi penuh, jadi cukup kirim koordinatnya
+  const tooMany = selected.length > MAX_CELLS
+  const noModel = model?.mode === 'none'
+  const analyze = () => {
+    setExam((d) => ({ ...d, picked: cells, pendingAnalysis: true }))
+    nav(EXAM_PATH.analyze)
   }
 
   const corners: { k: string; cls: string; dx: number; dy: number; cur: string }[] = [
@@ -221,10 +230,11 @@ export default function PilihSel() {
             </div>
             <div className="inline-flex gap-1 rounded-pill bg-[#EEF0F4] p-1">
               <button
-                onClick={autoDetect}
+                onClick={() => autoDetect()}
+                disabled={detecting}
                 className={cx('inline-flex h-9 items-center gap-2 rounded-pill px-4 text-[14px] transition', mode === 'auto' ? 'bg-white font-semibold text-primary shadow-card' : 'text-ink-2 hover:text-ink')}
               >
-                <Fi name="magic-wand" size={14} /> Deteksi otomatis
+                <Fi name={detecting ? 'spinner' : 'magic-wand'} size={14} className={detecting ? 'spin' : undefined} /> {detecting ? 'Mendeteksi…' : 'Deteksi otomatis'}
               </button>
               <button
                 onClick={() => setMode('manual')}
@@ -423,13 +433,22 @@ export default function PilihSel() {
             {numbered.length === 0 && <li className="py-6 text-center text-[14px] text-ink-3">Belum ada sel. Pakai deteksi otomatis atau crop manual.</li>}
           </ul>
           <div className="mt-4 border-t border-line pt-4">
-            <Button className="h-12 w-full" disabled={selected.length === 0} onClick={analyze}>
+            <Button className="h-12 w-full" disabled={selected.length === 0 || tooMany || noModel} onClick={analyze}>
               <Fi name="microscope" /> Analisis {selected.length} sel
             </Button>
-            <p className="mt-3 text-[12px] leading-relaxed text-ink-3">Setiap sel di-crop dan diperkecil ke 80×80 piksel, sesuai data latih model (SIPaKMeD).</p>
+            {(tooMany || noModel) && (
+              <p className="mt-3 flex items-start gap-1.5 text-[12px] text-danger-fg">
+                <Fi name="exclamation" size={12} className="mt-[2px]" />
+                {noModel ? 'Model belum terpasang. Hubungi admin.' : `Maksimal ${MAX_CELLS} sel per analisis. Lewati sebagian sel dulu.`}
+              </p>
+            )}
+            <p className="mt-3 text-[12px] leading-relaxed text-ink-3">
+              Server memotong setiap kotak dari gambar asli, menjadikannya persegi, lalu mengubah ukurannya ke 224×224 piksel seperti data latih model (SIPaKMeD).
+            </p>
           </div>
         </Card>
       </div>
+      <Toast show={toast.show}>{toast.msg}</Toast>
     </>
   )
 }

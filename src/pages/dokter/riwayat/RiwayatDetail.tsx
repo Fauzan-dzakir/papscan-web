@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, ButtonLink } from '../../../components/ui/Button'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/Card'
 import { ResultBadge, StatusBadge } from '../../../components/ui/Badge'
 import { PillAction } from '../../../components/ui/Dropdown'
@@ -8,13 +8,16 @@ import { Avatar, CellThumb, Crumbs } from '../../../components/ui/Misc'
 import { Fi } from '../../../components/ui/Icon'
 import { cx } from '../../../lib/cx'
 import { groupOf } from '../../../lib/cells'
-import { detectedCells, fields, sampleResults } from '../../../mocks/analysis'
-import { getExam, getPatient } from '../../../services/api'
+import { getExam } from '../../../services/api'
+import { errMsg } from '../../../services/http'
 import { useApp } from '../../../context/AppContext'
-import type { CellType, ExamRecord, ExamStatus, Patient } from '../../../types'
+import type { CellType, ExamDetail, ExamStatus } from '../../../types'
+import { needsLook } from '../exam/HasilAnalisis'
+import { EXAM_PATH } from '../exam/shared'
 
 /** Tampilan status: warna, ikon, dan kalimat penjelas */
-const STATUS: Record<ExamStatus, { icon: string; tone: string; ring: string; text: string }> = {
+const STATUS: Record<ExamStatus | 'Draft', { icon: string; tone: string; ring: string; text: string }> = {
+  Draft: { icon: 'hourglass-end', tone: 'bg-[#EEF0F4] text-ink-2', ring: 'ring-line', text: 'Gambar sudah diupload, tetapi sel belum dianalisis.' },
   'Perlu ditinjau': { icon: 'time-check', tone: 'bg-warn-bg text-warn-fg', ring: 'ring-[#FCD34D]', text: 'Ada sel dengan keyakinan model di bawah batas. Dokter perlu meninjau sebelum hasil final.' },
   'Menunggu verifikasi': { icon: 'hourglass-end', tone: 'bg-[#EEF0F4] text-ink-2', ring: 'ring-line', text: 'Analisis selesai, tetapi belum diverifikasi oleh dokter.' },
   Terverifikasi: { icon: 'badge-check', tone: 'bg-ok-bg text-ok-fg', ring: 'ring-[#86EFAC]', text: 'Semua hasil model sudah diperiksa dan disetujui dokter.' },
@@ -24,48 +27,68 @@ const STATUS: Record<ExamStatus, { icon: string; tone: string; ring: string; tex
 export default function RiwayatDetail() {
   const { id = '' } = useParams()
   const [sp] = useSearchParams()
-  const [e, setE] = useState<ExamRecord | null>(null)
-  const [p, setP] = useState<Patient | null>(null)
+  const nav = useNavigate()
+  const [e, setE] = useState<ExamDetail | null>(null)
+  const [error, setError] = useState('')
   const [hover, setHover] = useState<number | null>(null)
-  const [field, setField] = useState('f1')
-  const { threshold } = useApp()
+  const [field, setField] = useState('')
+  const [opening, setOpening] = useState(false)
+  const { loadExam } = useApp()
 
   useEffect(() => {
-    getExam(id).then((x) => {
-      setE({ ...x, id })
-      getPatient(x.patientId).then(setP)
-    })
+    setE(null)
+    setError('')
+    getExam(id)
+      .then(setE)
+      .catch((x) => setError(errMsg(x)))
   }, [id])
 
   useEffect(() => {
     if (e && sp.get('cetak')) setTimeout(() => window.print(), 400)
   }, [e, sp])
 
+  if (error)
+    return (
+      <div className="py-20 text-center">
+        <p className="text-danger-fg">{error}</p>
+        <Link to="/dokter/riwayat" className="mt-3 inline-block font-semibold text-primary">
+          Kembali ke riwayat
+        </Link>
+      </div>
+    )
   if (!e) return <div className="py-20 text-center text-ink-3">Memuat…</div>
 
-  // contoh hasil per sel (dari analisis Siti Aminah); sel 3 dikoreksi bila status Dikoreksi
-  const corrected = e.status === 'Dikoreksi'
-  // pemeriksaan Normal hanya menampilkan contoh sel kelompok normal agar konsisten dengan kesimpulan
-  const rows = sampleResults
-    .filter((r) => e.result === 'Abnormal' || groupOf(r.predicted) === 'Normal')
-    .slice(0, Math.min(5, e.cells))
-    .map((r) => {
-      const fin: CellType = corrected && r.id === 3 ? 'Metaplastic' : r.predicted
-      return { r, fin, corrected: corrected && r.id === 3, pos: detectedCells.find((c) => c.id === r.id)! }
-    })
+  const threshold = e.threshold
+  const rows = e.results.map((r) => {
+    const fin: CellType = r.finalType ?? r.predicted
+    return { r, fin, corrected: r.evaluation?.kind === 'corrected', pos: { field: r.field ?? '', x: r.x ?? 50, y: r.y ?? 50, size: r.size ?? 10 } }
+  })
+  const corrected = rows.some((x) => x.corrected)
   const abn = rows.filter((x) => groupOf(x.fin) === 'Abnormal')
-  const low = rows.filter((x) => x.r.confidence < threshold)
+  const low = rows.filter((x) => needsLook(x.r, threshold) && x.r.evaluation?.kind !== 'agree' && !x.corrected)
   const isAbn = e.result === 'Abnormal'
   const verified = e.status === 'Terverifikasi' || e.status === 'Dikoreksi'
   const st = STATUS[e.status]
-  const avgConf = Math.round(rows.reduce((s, x) => s + x.r.confidence, 0) / rows.length)
-  const usedFields = fields.filter((f) => rows.some((x) => x.pos.field === f.id))
+  const avgConf = rows.length ? Math.round(rows.reduce((s, x) => s + x.r.confidence, 0) / rows.length) : 0
+  const usedFields = e.fields.filter((f) => rows.some((x) => x.pos.field === f.id))
   const curField = usedFields.find((f) => f.id === field) ?? usedFields[0]
+
+  /** Lanjutkan evaluasi pemeriksaan yang belum final di halaman Hasil Analisis. */
+  const continueReview = async () => {
+    setOpening(true)
+    try {
+      await loadExam(e.id)
+      nav(e.results.length ? EXAM_PATH.results : EXAM_PATH.pick)
+    } catch (x) {
+      setError(errMsg(x))
+      setOpening(false)
+    }
+  }
 
   const timeline = [
     { icon: 'cloud-upload-alt', t: 'Gambar diupload', d: `${e.date}, ${e.time}`, done: true },
     { icon: 'microscope', t: 'Dianalisis model', d: `${e.model} · ${rows.length} sel`, done: true },
-    { icon: 'eye', t: 'Ditinjau dokter', d: verified ? e.doctor : 'Menunggu', done: verified },
+    { icon: 'eye', t: 'Ditinjau dokter', d: verified ? (e.verifiedBy ?? e.doctor) : 'Menunggu', done: verified },
     { icon: corrected ? 'pencil' : 'badge-check', t: corrected ? 'Dikoreksi & final' : 'Terverifikasi', d: verified ? 'Hasil final' : 'Belum final', done: verified },
   ]
 
@@ -109,11 +132,13 @@ export default function RiwayatDetail() {
               </span>
               <div className="min-w-0">
                 <div className={cx('text-[12px] font-bold uppercase tracking-[.12em]', isAbn ? 'text-abnormal-strong' : 'text-normal-fg')}>Kesimpulan akhir</div>
-                <div className={cx('text-[34px] font-bold leading-tight tracking-title', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>{e.result}</div>
+                <div className={cx('text-[34px] font-bold leading-tight tracking-title', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>{e.result ?? 'Belum dianalisis'}</div>
                 <p className={cx('mt-1 max-w-[640px] text-[14.5px] leading-relaxed', isAbn ? 'text-abnormal-fg/90' : 'text-normal-fg/90')}>
-                  {isAbn
-                    ? `${abn.length} dari ${rows.length} sel abnormal. Hasil dianggap abnormal karena minimal satu sel abnormal.`
-                    : 'Semua sel yang dianalisis termasuk kelompok normal.'}
+                  {!rows.length
+                    ? 'Belum ada sel yang dianalisis.'
+                    : isAbn
+                      ? `${abn.length} dari ${rows.length} sel abnormal. Hasil dianggap abnormal karena minimal satu sel abnormal.`
+                      : 'Semua sel yang dianalisis termasuk kelompok normal.'}
                 </p>
                 {abn.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -184,9 +209,9 @@ export default function RiwayatDetail() {
                 </div>
               </div>
             </div>
-            <ButtonLink to="/dokter/pemeriksaan-baru/hasil-analisis" className="h-11 gap-2">
-              <Fi name="search-alt" size={16} /> Tinjau & verifikasi sekarang
-            </ButtonLink>
+            <Button className="h-11 gap-2" onClick={continueReview} disabled={opening}>
+              <Fi name={opening ? 'spinner' : 'search-alt'} size={16} className={opening ? 'spin' : undefined} /> Tinjau & verifikasi sekarang
+            </Button>
           </div>
         )}
 
@@ -201,7 +226,7 @@ export default function RiwayatDetail() {
                   <div className="text-[13px] text-ink-3">Arahkan kursor ke baris sel untuk melihat lokasinya</div>
                 </div>
               </div>
-              {usedFields.length > 1 && (
+              {usedFields.length > 1 && curField && (
                 <div className="flex rounded-pill bg-surface p-1">
                   {usedFields.map((f) => (
                     <button
@@ -216,7 +241,8 @@ export default function RiwayatDetail() {
                 </div>
               )}
             </div>
-            <div className="relative mt-4 aspect-[4/3] overflow-hidden rounded-[18px] bg-ink">
+            {curField ? (
+            <div className="relative mt-4 overflow-hidden rounded-[18px] bg-ink" style={{ aspectRatio: `${curField.w} / ${curField.h}` }}>
               <img key={curField.id} src={curField.src} alt={`Lapang pandang ${curField.file}`} className="h-full w-full animate-[page-in_.3s_ease-out_both] object-cover" />
               {rows
                 .filter((x) => x.pos.field === curField.id)
@@ -236,6 +262,9 @@ export default function RiwayatDetail() {
                   )
                 })}
             </div>
+            ) : (
+              <div className="mt-4 grid flex-1 place-items-center rounded-[18px] bg-surface p-10 text-[14px] text-ink-3">Belum ada sel yang dianalisis.</div>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-ink-3">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-3 w-3 rounded-[3px] border-2 border-[#3B82F6]" /> Normal
@@ -253,7 +282,7 @@ export default function RiwayatDetail() {
           <div className="flex flex-col gap-5">
             <section className="card p-6">
               <div className="flex items-center gap-3">
-                <Avatar initials={e.patientName.split(' ').slice(0, 2).map((w) => w[0]).join('')} tone={isAbn ? 'amber' : 'blue'} size={48} />
+                <Avatar initials={e.patientName.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('')} tone={isAbn ? 'amber' : 'blue'} size={48} />
                 <div className="min-w-0 flex-1">
                   <Link to={`/dokter/pasien/${e.patientId}`} className="block truncate text-[17px] font-semibold text-ink hover:text-primary">
                     {e.patientName}
@@ -265,10 +294,10 @@ export default function RiwayatDetail() {
                 </PillAction>
               </div>
               <dl className="mt-4 grid grid-cols-2 gap-2.5">
-                <Info icon="cake-birthday" k="Usia" v={p ? `${p.age} tahun` : '—'} />
-                <Info icon="phone-call" k="No. HP" v={p?.phone ?? '—'} />
-                <Info icon="calendar" k="HPHT" v={p?.hpht || '—'} />
-                <Info icon="medicine" k="Kontrasepsi" v={p?.contraception || '—'} />
+                <Info icon="cake-birthday" k="Usia" v={`${e.patient.age} tahun`} />
+                <Info icon="phone-call" k="No. HP" v={e.patient.phone || '—'} />
+                <Info icon="calendar" k="HPHT" v={e.patient.hpht || '—'} />
+                <Info icon="medicine" k="Kontrasepsi" v={e.patient.contraception || '—'} />
               </dl>
             </section>
 
@@ -283,8 +312,9 @@ export default function RiwayatDetail() {
                 <Row icon="brain" k="Versi model" v={<span className="rounded-pill bg-lime px-2 py-[1px] text-[12.5px] font-bold text-ink">{e.model}</span>} />
                 <Row icon="settings-sliders" k="Batas confidence" v={`${threshold}%`} />
                 <Row icon="picture" k="File gambar" v={`${usedFields.length} file`} />
-                <Row icon="stopwatch" k="Waktu analisis" v="± 3 detik" />
-                <Row icon="user-md" k="Diverifikasi oleh" v={verified ? e.doctor : <span className="text-ink-3">Belum diverifikasi</span>} />
+                <Row icon="stopwatch" k="Waktu analisis" v={e.analysisSeconds != null ? `${e.analysisSeconds.toLocaleString('id-ID')} detik` : '-'} />
+                {e.reportId && <Row icon="document" k="No. laporan" v={e.reportId} />}
+                <Row icon="user-md" k="Diverifikasi oleh" v={verified ? (e.verifiedBy ?? e.doctor) : <span className="text-ink-3">Belum diverifikasi</span>} />
               </dl>
             </section>
           </div>
@@ -307,13 +337,14 @@ export default function RiwayatDetail() {
           </div>
           <div className="mt-4 grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
             {rows.map(({ r, fin, corrected: c, pos }) => {
-              const lowConf = r.confidence < threshold
+              const lowConf = r.lowConfidence ?? r.confidence < threshold
+              const kind = r.evaluation?.kind ?? 'pending'
               return (
                 <div
                   key={r.id}
                   onMouseEnter={() => {
                     setHover(r.id)
-                    setField(pos.field)
+                    if (pos.field) setField(pos.field)
                   }}
                   onMouseLeave={() => setHover(null)}
                   className={cx(
@@ -336,17 +367,21 @@ export default function RiwayatDetail() {
                       <span className={cx('text-[12.5px] font-bold', lowConf ? 'text-abnormal-strong' : 'text-ink')}>{r.confidence}%</span>
                     </div>
                     <div className="mt-2">
-                      {!verified ? (
-                        <EvalPill icon="hourglass-end" cls="bg-[#EEF0F4] text-ink-3">
-                          Belum dievaluasi
-                        </EvalPill>
-                      ) : c ? (
+                      {c ? (
                         <EvalPill icon="pencil" cls="bg-violet-bg text-violet-fg">
                           Dikoreksi dokter
                         </EvalPill>
-                      ) : (
+                      ) : kind === 'agree' ? (
                         <EvalPill icon="check" cls="bg-ok-bg text-ok-fg">
                           Disetujui
+                        </EvalPill>
+                      ) : verified ? (
+                        <EvalPill icon="check" cls="bg-[#EEF0F4] text-ink-2">
+                          Hasil model dipakai
+                        </EvalPill>
+                      ) : (
+                        <EvalPill icon="hourglass-end" cls="bg-[#EEF0F4] text-ink-3">
+                          Belum dievaluasi
                         </EvalPill>
                       )}
                     </div>
@@ -362,8 +397,9 @@ export default function RiwayatDetail() {
             </span>
             <div>
               <div className="text-[14px] font-semibold text-ink">Catatan dokter</div>
+              {e.conclusion && <p className="mt-0.5 text-[14px] font-semibold text-ink">{e.conclusion}</p>}
               <p className="mt-0.5 text-[14px] text-ink-2">
-                {corrected ? 'Sel 3 dikoreksi dari Dyskeratotic ke Metaplastic. Rujuk kolposkopi.' : verified ? 'Hasil model disetujui seluruhnya.' : 'Belum ada catatan. Pemeriksaan menunggu verifikasi dokter.'}
+                {e.note || (verified ? (corrected ? 'Tidak ada catatan tambahan.' : 'Hasil model disetujui seluruhnya.') : 'Belum ada catatan. Pemeriksaan menunggu verifikasi dokter.')}
               </p>
             </div>
           </div>

@@ -10,15 +10,17 @@ import { Fi } from '../../../components/ui/Icon'
 import { Dropdown, SearchField } from '../../../components/ui/Dropdown'
 import { cx } from '../../../lib/cx'
 import { useToast } from '../../../lib/useToast'
-import { useApp } from '../../../context/AppContext'
-import { createPatient, getPatients, peekNextRm } from '../../../services/api'
+import { emptyExam, useApp } from '../../../context/AppContext'
+import { createExam, createPatient, deleteExam, getPatients, peekNextRm } from '../../../services/api'
+import { errMsg } from '../../../services/http'
 import type { Patient } from '../../../types'
+import { EXAM_PATH } from './shared'
 
 const ageFrom = (ddmmyyyy: string) => {
   const m = ddmmyyyy.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
   if (!m) return 0
   const b = new Date(+m[3], +m[2] - 1, +m[1])
-  const now = new Date(2026, 11, 4)
+  const now = new Date()
   let a = now.getFullYear() - b.getFullYear()
   if (now < new Date(now.getFullYear(), b.getMonth(), b.getDate())) a--
   return a
@@ -52,7 +54,7 @@ export default function PilihPasien() {
   const [mode, setMode] = useState<Mode>('lama')
   const [list, setList] = useState<Patient[]>([])
   const [q, setQ] = useState('')
-  const [selected, setSelected] = useState<string | null>(exam.patient?.id ?? 'RM-00231')
+  const [selected, setSelected] = useState<string | null>(exam.patient?.id ?? null)
   const [form, setForm] = useState<{ name: string; birth: string; phone: string; history: History; note: string }>({
     name: '',
     birth: '',
@@ -62,10 +64,22 @@ export default function PilihPasien() {
   })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [nextRm, setNextRm] = useState('')
 
   useEffect(() => {
-    getPatients().then(setList)
+    getPatients()
+      .then(setList)
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => {
+    if (mode === 'baru')
+      peekNextRm()
+        .then(setNextRm)
+        .catch(() => setNextRm(''))
+  }, [mode])
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -76,9 +90,23 @@ export default function PilihPasien() {
   const chosen = list.find((p) => p.id === selected) ?? null
   const age = ageFrom(form.birth)
 
-  const go = (p: Patient) => {
-    setExam((d) => ({ ...d, patient: p }))
-    nav('/dokter/pemeriksaan-baru/upload-gambar')
+  /** Buat pemeriksaan baru (Draft) di server. Draft lama yang belum dianalisis untuk pasien lain dihapus. */
+  const go = async (p: Patient) => {
+    setErr('')
+    if (exam.examId && exam.status === 'Draft' && exam.patient?.id === p.id) {
+      nav(EXAM_PATH.upload)
+      return
+    }
+    setBusy(true)
+    try {
+      const e = await createExam(p.id)
+      if (exam.examId && exam.status === 'Draft') deleteExam(exam.examId).catch(() => undefined)
+      setExam(() => ({ ...emptyExam, examId: e.id, status: 'Draft', date: e.date, patient: p }))
+      nav(EXAM_PATH.upload)
+    } catch (e) {
+      setErr(errMsg(e))
+      setBusy(false)
+    }
   }
 
   const saveAndGo = async () => {
@@ -88,26 +116,30 @@ export default function PilihPasien() {
     }
     setErr('')
     setBusy(true)
-    const p = await createPatient({
-      name: form.name.trim(),
-      birthDate: form.birth,
-      age,
-      phone: form.phone,
-      address: '',
-      hpht: '',
-      contraception: 'Tidak memakai',
-      hadPapBefore: form.history !== 'Pertama kali',
-      note: form.note,
-    })
-    setBusy(false)
-    toast.fire(`Pasien ${p.name} tersimpan sebagai ${p.id}`)
-    window.setTimeout(() => go(p), 500)
+    try {
+      const p = await createPatient({
+        name: form.name.trim(),
+        birthDate: form.birth,
+        phone: form.phone,
+        address: '',
+        hpht: '',
+        contraception: 'Tidak memakai',
+        hadPapBefore: form.history !== 'Pertama kali',
+        note: form.note,
+      })
+      setList((l) => [p, ...l])
+      toast.fire(`Pasien ${p.name} tersimpan sebagai ${p.id}`)
+      window.setTimeout(() => go(p), 500)
+    } catch (e) {
+      setErr(errMsg(e))
+      setBusy(false)
+    }
   }
 
   const canGo = mode === 'lama' ? !!chosen : !!form.name.trim() && /^\d{2}\/\d{2}\/\d{4}$/.test(form.birth)
 
   const options: { v: Mode; icon: string; title: string; desc: string }[] = [
-    { v: 'lama', icon: 'users', title: 'Pasien terdaftar', desc: `${list.length || 20} pasien di database` },
+    { v: 'lama', icon: 'users', title: 'Pasien terdaftar', desc: loading ? 'Memuat…' : `${list.length} pasien di database` },
     { v: 'baru', icon: 'user-add', title: 'Pasien baru', desc: 'Daftarkan lalu langsung periksa' },
   ]
 
@@ -154,6 +186,11 @@ export default function PilihPasien() {
           </Button>
         </div>
 
+        {err && (
+          <p role="alert" className="mx-6 mt-4 flex items-center gap-1.5 rounded-[12px] bg-danger-bg px-3 py-2 text-[13px] text-danger-fg">
+            <Fi name="exclamation" size={13} /> {err}
+          </p>
+        )}
         <div key={mode} className="grid animate-fade-in xl:grid-cols-[1fr_330px]">
           {mode === 'lama' ? (
             <>
@@ -203,7 +240,7 @@ export default function PilihPasien() {
                   {filtered.length === 0 && (
                     <li className="rounded-[16px] border border-dashed border-line px-4 py-10 text-center">
                       <Fi name="user-slash" size={26} className="text-ink-4" />
-                      <p className="mt-2 text-[14px] text-ink-2">Pasien “{q}” tidak ditemukan.</p>
+                      <p className="mt-2 text-[14px] text-ink-2">{loading ? 'Memuat daftar pasien…' : q ? `Pasien “${q}” tidak ditemukan.` : 'Belum ada pasien terdaftar.'}</p>
                       <button onClick={() => setMode('baru')} className="mt-3 inline-flex items-center gap-1.5 rounded-pill bg-primary-soft px-3.5 py-2 text-[13px] font-semibold text-primary hover:bg-primary hover:text-white">
                         <Fi name="user-add" size={13} /> Daftarkan sebagai pasien baru
                       </button>
@@ -284,11 +321,6 @@ export default function PilihPasien() {
                     <Textarea id="ct" placeholder="Keluhan, riwayat HPV, dll." value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
                   </Field>
                 </div>
-                {err && (
-                  <p className="mt-4 flex items-center gap-1.5 text-[13px] text-danger-fg">
-                    <Fi name="exclamation" size={13} /> {err}
-                  </p>
-                )}
               </div>
               <aside className="border-t border-line bg-surface p-6 xl:border-l xl:border-t-0">
                 <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-3">Pratinjau</div>
@@ -304,7 +336,7 @@ export default function PilihPasien() {
                     <span className="flex items-center gap-1.5 text-ink-3">
                       <Fi name="id-badge" size={13} /> No. rekam medis
                     </span>
-                    <b className="font-semibold text-ink">{peekNextRm()}</b>
+                    <b className="font-semibold text-ink">{nextRm || '…'}</b>
                   </div>
                 </div>
                 <ul className="mt-5 space-y-3 text-[13px] text-ink-2">

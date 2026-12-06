@@ -13,6 +13,7 @@ import ProsesAnalisis from './pages/dokter/exam/ProsesAnalisis'
 import HasilAnalisis from './pages/dokter/exam/HasilAnalisis'
 import Finalisasi from './pages/dokter/exam/Finalisasi'
 import Laporan from './pages/dokter/exam/Laporan'
+import { ExamGate } from './pages/dokter/exam/shared'
 import PasienList from './pages/dokter/pasien/PasienList'
 import PasienForm from './pages/dokter/pasien/PasienForm'
 import PasienDetail from './pages/dokter/pasien/PasienDetail'
@@ -39,12 +40,12 @@ export default function App() {
       <Route path="/dokter" element={<AppLayout role="dokter" />}>
         <Route index element={<DokterDashboard />} />
         <Route path="pemeriksaan-baru" element={<PilihPasien />} />
-        <Route path="pemeriksaan-baru/upload-gambar" element={<UploadGambar />} />
-        <Route path="pemeriksaan-baru/pilih-sel" element={<PilihSel />} />
-        <Route path="pemeriksaan-baru/proses-analisis" element={<ProsesAnalisis />} />
-        <Route path="pemeriksaan-baru/hasil-analisis" element={<HasilAnalisis />} />
-        <Route path="pemeriksaan-baru/finalisasi" element={<Finalisasi />} />
-        <Route path="pemeriksaan-baru/laporan" element={<Laporan />} />
+        <Route path="pemeriksaan-baru/upload-gambar" element={<ExamGate need="exam"><UploadGambar /></ExamGate>} />
+        <Route path="pemeriksaan-baru/pilih-sel" element={<ExamGate need="files"><PilihSel /></ExamGate>} />
+        <Route path="pemeriksaan-baru/proses-analisis" element={<ExamGate need="analyze"><ProsesAnalisis /></ExamGate>} />
+        <Route path="pemeriksaan-baru/hasil-analisis" element={<ExamGate need="results"><HasilAnalisis /></ExamGate>} />
+        <Route path="pemeriksaan-baru/finalisasi" element={<ExamGate need="results"><Finalisasi /></ExamGate>} />
+        <Route path="pemeriksaan-baru/laporan" element={<ExamGate need="report"><Laporan /></ExamGate>} />
         <Route path="pasien" element={<PasienList />} />
         <Route path="pasien/tambah" element={<PasienForm />} />
         <Route path="pasien/:id" element={<PasienDetail />} />

@@ -285,7 +285,7 @@ function IlluPrep({ on }: { on: boolean }) {
           className="pointer-events-none absolute inset-0 rounded-[8px]"
           style={{ backgroundImage: 'linear-gradient(rgba(255,255,255,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.35) 1px,transparent 1px)', backgroundSize: '8px 8px' }}
         />
-        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-pill bg-primary px-2 py-0.5 text-[10px] font-semibold text-white">80×80</span>
+        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-pill bg-primary px-2 py-0.5 text-[10px] font-semibold text-white">224×224</span>
       </div>
       <div className="flex flex-col gap-1.5">
         {['rotate-0', '-scale-x-100', '-scale-y-100'].map((t, k) => (
@@ -353,7 +353,7 @@ function IlluTest({ on }: { on: boolean }) {
 
 const TRAIN = [
   { t: 'Kumpulkan data', icon: 'database', d: '4.049 gambar sel tunggal dari SIPaKMeD, masing-masing sudah diberi label oleh ahli sitologi.', Illu: IlluData },
-  { t: 'Siapkan gambar', icon: 'expand', d: 'Setiap sel diperkecil ke 80×80 piksel lalu diperbanyak dengan flip horizontal & vertikal.', Illu: IlluPrep },
+  { t: 'Siapkan gambar', icon: 'expand', d: 'Setiap sel dijadikan persegi dan diubah ke 224×224 piksel, lalu diperbanyak dengan augmentasi (flip, rotasi, variasi warna).', Illu: IlluPrep },
   { t: 'Latih model CNN', icon: 'brain', d: 'Model melihat data latih berulang kali dan menyesuaikan bobotnya setiap kali salah menebak.', Illu: IlluTrain },
   { t: 'Uji dengan data baru', icon: 'badge-check', d: 'Model diuji dengan 810 sel yang tidak pernah dilihatnya. Hasil inilah yang dilaporkan sebagai akurasi.', Illu: IlluTest },
 ]

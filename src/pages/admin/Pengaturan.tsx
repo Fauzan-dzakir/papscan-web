@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
@@ -7,22 +7,36 @@ import { cx } from '../../lib/cx'
 import { DEFAULT_THRESHOLD } from '../../lib/cells'
 import { useToast } from '../../lib/useToast'
 import { useApp } from '../../context/AppContext'
+import { errMsg } from '../../services/http'
 
 const MIN = 50
 const MAX = 95
 const SAMPLES = [92, 72, 65, 58]
-const CELLS_LAST_MONTH = 1240
-
-/** Perkiraan jumlah sel yang jatuh di bawah batas (kurva contoh dari distribusi confidence bulan lalu). */
-const impact = (t: number) => Math.round(CELLS_LAST_MONTH * (0.0693 * Math.exp((t - 70) / 9.5)))
 
 /** Panel batas confidence (tab "Pengaturan sistem" di halaman Profil admin) */
 export default function AdminPengaturan() {
   const { threshold, setThreshold, thresholdChangedAt } = useApp()
   const [v, setV] = useState(threshold)
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
   const toast = useToast()
-  const n = Math.min(CELLS_LAST_MONTH, impact(v))
   const pct = ((v - MIN) / (MAX - MIN)) * 100
+
+  // nilai dari server bisa datang setelah panel tampil
+  useEffect(() => setV(threshold), [threshold])
+
+  const save = async () => {
+    setSaving(true)
+    setErr('')
+    try {
+      await setThreshold(v)
+      toast.fire(`Batas confidence disimpan: ${v}%`)
+    } catch (e) {
+      setErr(errMsg(e))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <>
@@ -77,29 +91,18 @@ export default function AdminPengaturan() {
           </div>
 
           <div className="mt-5 flex flex-wrap gap-3 border-t border-line pt-5">
-            <Button
-              className="h-12"
-              onClick={() => {
-                setThreshold(v)
-                toast.fire(`Batas confidence disimpan: ${v}%`)
-              }}
-            >
+            <Button className="h-12" onClick={save} disabled={saving || v === threshold}>
               Simpan batas
             </Button>
             <Button variant="outline" className="h-12" onClick={() => setV(DEFAULT_THRESHOLD)}>
               Kembalikan ke bawaan ({DEFAULT_THRESHOLD}%)
             </Button>
           </div>
-          <p className="mt-4 text-[13px] text-ink-3">Terakhir diubah {thresholdChangedAt}.</p>
+          {err && <p className="mt-4 text-[13px] text-danger-fg">{err}</p>}
+          <p className="mt-4 text-[13px] text-ink-3">Terakhir diubah {thresholdChangedAt}. Berlaku untuk analisis dan antrean review semua dokter.</p>
         </Card>
 
         <div className="space-y-5">
-          <Card>
-            <h2 className="card-title">Perkiraan dampak</h2>
-            <p className="mt-1 text-[13px] text-ink-2">Dihitung dari {CELLS_LAST_MONTH.toLocaleString('id-ID')} sel yang dianalisis bulan lalu.</p>
-            <div className="mt-3 text-[30px] font-bold leading-none text-abnormal-fg">{n} sel</div>
-            <p className="mt-2 text-[14px] text-ink-2">akan ditandai perlu ditinjau ({((n / CELLS_LAST_MONTH) * 100).toFixed(1).replace('.', ',')}% dari semua sel)</p>
-          </Card>
           <Card>
             <h2 className="card-title">Contoh dengan batas {v}%</h2>
             <ul className="mt-2">

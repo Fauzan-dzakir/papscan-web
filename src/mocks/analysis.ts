@@ -1,26 +1,7 @@
 import { cells, img } from '../lib/images'
-import type { CellResult, CellType } from '../types'
+import type { CellResult, CellType, Field, PickedCell } from '../types'
 
-export interface Field {
-  id: string
-  file: string
-  src: string
-  /** ukuran asli gambar (px) */
-  w: number
-  h: number
-}
-
-export interface PickedCell {
-  id: number
-  field: string
-  /** posisi pusat dan lebar kotak, dalam persen dari lebar/tinggi gambar */
-  x: number
-  y: number
-  size: number
-  img?: string
-  selected: boolean
-  manual?: boolean
-}
+export type { Field, PickedCell }
 
 export const fields: Field[] = [
   { id: 'f1', file: '001.bmp', src: img.smear001, w: 2048, h: 1536 },

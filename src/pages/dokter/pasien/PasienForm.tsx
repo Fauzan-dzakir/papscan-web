@@ -5,14 +5,10 @@ import { Card, PageHeader } from '../../../components/ui/Card'
 import { Field, Input, Radio, Select, Textarea } from '../../../components/ui/Form'
 import { Crumbs } from '../../../components/ui/Misc'
 import { createPatient, getPatient, peekNextRm, updatePatient } from '../../../services/api'
+import { errMsg } from '../../../services/http'
 import type { Patient } from '../../../types'
 
 const empty = { name: '', birthDate: '', phone: '', address: '', hpht: '', contraception: 'Tidak memakai', hadPapBefore: false, note: '' }
-
-const ageFrom = (s: string) => {
-  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
-  return m ? 2026 - +m[3] - (+m[2] > 12 || (+m[2] === 12 && +m[1] > 4) ? 1 : 0) : 0
-}
 
 export default function PasienForm() {
   const { id } = useParams()
@@ -21,14 +17,22 @@ export default function PasienForm() {
   const [orig, setOrig] = useState<Patient | null>(null)
   const [f, setF] = useState(empty)
   const [err, setErr] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [nextRm, setNextRm] = useState('')
 
   useEffect(() => {
-    if (!id) return
-    getPatient(id).then((p) => {
-      if (!p) return
-      setOrig(p)
-      setF({ name: p.name, birthDate: p.birthDate, phone: p.phone, address: p.address, hpht: p.hpht, contraception: p.contraception, hadPapBefore: p.hadPapBefore, note: p.note })
-    })
+    if (!id) {
+      peekNextRm()
+        .then(setNextRm)
+        .catch(() => setNextRm(''))
+      return
+    }
+    getPatient(id)
+      .then((p) => {
+        setOrig(p)
+        setF({ name: p.name, birthDate: p.birthDate, phone: p.phone, address: p.address, hpht: p.hpht, contraception: p.contraception, hadPapBefore: p.hadPapBefore, note: p.note })
+      })
+      .catch((e) => setErr({ form: errMsg(e) }))
   }, [id])
 
   const set = <K extends keyof typeof empty>(k: K, v: (typeof empty)[K]) => setF((x) => ({ ...x, [k]: v }))
@@ -40,16 +44,23 @@ export default function PasienForm() {
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(f.birthDate)) er.birthDate = 'Format tanggal hh/bb/tttt.'
     setErr(er)
     if (Object.keys(er).length) return
-    if (edit && id) {
-      await updatePatient(id, { ...f, age: ageFrom(f.birthDate) || orig?.age || 0 })
-      nav(`/dokter/pasien/${id}`)
-    } else {
-      const p = await createPatient({ ...f, age: ageFrom(f.birthDate) })
-      nav(`/dokter/pasien/${p.id}`)
+    setBusy(true)
+    try {
+      // usia dihitung server dari tanggal lahir
+      if (edit && id) {
+        await updatePatient(id, f)
+        nav(`/dokter/pasien/${id}`)
+      } else {
+        const p = await createPatient(f)
+        nav(`/dokter/pasien/${p.id}`)
+      }
+    } catch (x) {
+      setErr({ form: errMsg(x) })
+      setBusy(false)
     }
   }
 
-  const rm = edit ? (orig?.id ?? id) : peekNextRm()
+  const rm = edit ? (orig?.id ?? id) : nextRm || '…'
 
   return (
     <>
@@ -109,8 +120,9 @@ export default function PasienForm() {
             <Field label="Catatan untuk dokter" htmlFor="cd" className="mt-6">
               <Textarea id="cd" rows={3} placeholder="Keluhan, riwayat penyakit, dll." value={f.note} onChange={(e) => set('note', e.target.value)} />
             </Field>
+            {err.form && <p className="mt-5 text-[14px] text-danger-fg">{err.form}</p>}
             <div className="mt-5 flex gap-3">
-              <Button type="submit" className="h-12">
+              <Button type="submit" className="h-12" disabled={busy}>
                 {edit ? 'Simpan perubahan' : 'Simpan pasien'}
               </Button>
               <Button variant="outline" className="h-12" onClick={() => nav(-1)}>

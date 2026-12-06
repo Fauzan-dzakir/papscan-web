@@ -53,6 +53,7 @@ const statusTone: Record<string, Tone> = {
   Terverifikasi: 'ok',
   Dikoreksi: 'violet',
   Aktif: 'ok',
+  Kandidat: 'primary',
   Nonaktif: 'neutral',
   Diarsipkan: 'neutral',
   Ditolak: 'abnormal',

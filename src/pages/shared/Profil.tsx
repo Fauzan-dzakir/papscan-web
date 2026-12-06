@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -11,6 +11,8 @@ import { cx } from '../../lib/cx'
 import { useApp } from '../../context/AppContext'
 import { useAuth } from '../../context/AuthContext'
 import ThresholdPanel from '../admin/Pengaturan'
+import { changePassword, getDoctorDashboard, getUsers, updateMe } from '../../services/api'
+import { errMsg } from '../../services/http'
 import type { Role } from '../../types'
 
 type Tab = 'profil' | 'keamanan' | 'preferensi'
@@ -48,7 +50,7 @@ function Toggle({ checked, onChange, title, desc, icon }: { checked: boolean; on
 }
 
 export default function Profil({ role }: { role: Role }) {
-  const { user, signIn } = useAuth()
+  const { user, setUser } = useAuth()
   const { showHeatmapDefault, setShowHeatmapDefault, startTutorial, activeVersion, threshold } = useApp()
   const toast = useToast()
   const [sp, setSp] = useSearchParams()
@@ -56,26 +58,61 @@ export default function Profil({ role }: { role: Role }) {
   const setTab = (t: Tab) => setSp(t === 'profil' ? {} : { tab: t }, { replace: true })
 
   const isAdmin = role === 'admin'
-  const [name, setName] = useState(user?.name ?? (isAdmin ? 'Andi Saputra' : 'dr. Rina Lestari'))
-  const [username, setUsername] = useState(user?.username ?? (isAdmin ? 'andi.saputra' : 'rina.lestari'))
-  const [str, setStr] = useState(user?.str ?? '3321 0987 6543 2101')
-  const [email, setEmail] = useState(isAdmin ? 'andi.saputra@papscan.id' : 'rina.lestari@papscan.id')
-  const [pw, setPw] = useState({ old: 'papscan1', n1: '', n2: '' })
+  const [name, setName] = useState(user?.name ?? '')
+  const [username, setUsername] = useState(user?.username ?? '')
+  const [str, setStr] = useState(user?.str ?? '')
+  const [profileErr, setProfileErr] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [pw, setPw] = useState({ old: '', n1: '', n2: '' })
   const [pwErr, setPwErr] = useState('')
+  const [pwBusy, setPwBusy] = useState(false)
+  const [counts, setCounts] = useState<{ a: number; b: number } | null>(null)
   const strength = pw.n1.length === 0 ? 0 : pw.n1.length < 8 ? 1 : /[A-Z]/.test(pw.n1) && /\d/.test(pw.n1) ? 3 : 2
 
-  const saveProfile = (e: FormEvent) => {
+  // angka di kartu identitas: admin = jumlah pengguna; dokter = pemeriksaan & koreksi bulan ini
+  useEffect(() => {
+    if (user?.mustChangePassword) return
+    if (isAdmin)
+      getUsers()
+        .then((l) => setCounts({ a: l.length, b: 0 }))
+        .catch(() => undefined)
+    else
+      getDoctorDashboard()
+        .then((d) => setCounts({ a: d.examsThisMonth, b: d.corrections }))
+        .catch(() => undefined)
+  }, [isAdmin, user?.mustChangePassword])
+
+  const saveProfile = async (e: FormEvent) => {
     e.preventDefault()
-    if (user) signIn({ ...user, name, username, str })
-    toast.fire('Profil tersimpan')
+    if (!name.trim() || !username.trim()) return setProfileErr('Nama dan username wajib diisi.')
+    setProfileErr('')
+    setSavingProfile(true)
+    try {
+      setUser(await updateMe({ name: name.trim(), username: username.trim(), ...(isAdmin ? {} : { str: str.trim() }) }))
+      toast.fire('Profil tersimpan')
+    } catch (x) {
+      setProfileErr(errMsg(x))
+    } finally {
+      setSavingProfile(false)
+    }
   }
-  const changePw = (e: FormEvent) => {
+  const changePw = async (e: FormEvent) => {
     e.preventDefault()
+    if (!pw.old) return setPwErr('Isi password lama.')
     if (pw.n1.length < 8) return setPwErr('Password baru minimal 8 karakter.')
     if (pw.n1 !== pw.n2) return setPwErr('Ulangi password baru belum sama.')
     setPwErr('')
-    setPw({ old: '', n1: '', n2: '' })
-    toast.fire('Password berhasil diganti')
+    setPwBusy(true)
+    try {
+      await changePassword(pw.old, pw.n1)
+      if (user) setUser({ ...user, mustChangePassword: false })
+      setPw({ old: '', n1: '', n2: '' })
+      toast.fire('Password berhasil diganti')
+    } catch (x) {
+      setPwErr(errMsg(x))
+    } finally {
+      setPwBusy(false)
+    }
   }
 
   const tabs: { v: Tab; label: string; icon: string }[] = [
@@ -87,12 +124,12 @@ export default function Profil({ role }: { role: Role }) {
   const stats: { icon: string; label: string; value: ReactNode }[] = isAdmin
     ? [
         { icon: 'brain', label: 'Model aktif', value: activeVersion },
-        { icon: 'users-alt', label: 'Pengguna', value: 6 },
+        { icon: 'users-alt', label: 'Pengguna', value: counts?.a ?? '—' },
         { icon: 'target', label: 'Batas keyakinan', value: `${threshold}%` },
       ]
     : [
-        { icon: 'microscope', label: 'Pemeriksaan bulan ini', value: 128 },
-        { icon: 'edit', label: 'Koreksi Anda', value: 9 },
+        { icon: 'microscope', label: 'Pemeriksaan bulan ini', value: counts?.a ?? '—' },
+        { icon: 'edit', label: 'Koreksi bulan ini', value: counts?.b ?? '—' },
         { icon: 'target', label: 'Batas keyakinan', value: `${threshold}%` },
       ]
 
@@ -104,7 +141,7 @@ export default function Profil({ role }: { role: Role }) {
         <div className="pointer-events-none absolute -bottom-28 right-40 h-60 w-60 rounded-full bg-lime/15" />
         <div className="relative flex flex-wrap items-center gap-5">
           <div className="rounded-full bg-white/15 p-1.5">
-            <Avatar initials={user?.initials ?? (isAdmin ? 'AS' : 'RL')} tone={isAdmin ? 'blue' : 'lime'} size={76} />
+            <Avatar initials={user?.initials ?? ''} tone={isAdmin ? 'blue' : 'lime'} size={76} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -118,7 +155,7 @@ export default function Profil({ role }: { role: Role }) {
                 <Fi name="at" size={13} /> {user?.username ?? username}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Fi name="calendar" size={13} /> Aktif sejak {user?.since ?? 'Jan 2025'}
+                <Fi name="calendar" size={13} /> Aktif sejak {user?.since ?? '—'}
               </span>
               {!isAdmin && (
                 <span className="inline-flex items-center gap-1.5">
@@ -172,9 +209,6 @@ export default function Profil({ role }: { role: Role }) {
                   <Field label="Username" required htmlFor="un">
                     <IconInput icon="at" id="un" value={username} onChange={(e) => setUsername(e.target.value)} />
                   </Field>
-                  <Field label="Email" htmlFor="em">
-                    <IconInput icon="envelope" id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-                  </Field>
                   {isAdmin ? (
                     <Field label="Peran" htmlFor="pr" hint="Peran admin diatur oleh admin lain">
                       <IconInput icon="shield-check" id="pr" value="Admin" disabled className="bg-[#EEF0F4]" />
@@ -185,28 +219,26 @@ export default function Profil({ role }: { role: Role }) {
                     </Field>
                   )}
                 </div>
+                {profileErr && (
+                  <p className="mt-4 flex items-center gap-1.5 text-[13px] text-danger-fg">
+                    <Fi name="exclamation" size={13} /> {profileErr}
+                  </p>
+                )}
                 <div className="mt-6 flex justify-end border-t border-line pt-5">
-                  <Button type="submit" className="h-12">
+                  <Button type="submit" className="h-12" disabled={savingProfile}>
                     <Fi name="disk" /> Simpan profil
                   </Button>
                 </div>
               </form>
             </Card>
             <Card className="bg-surface shadow-none">
-              <h2 className="card-title">Aktivitas terakhir</h2>
+              <h2 className="card-title">Info akun</h2>
               <ul className="mt-3 space-y-3">
-                {(isAdmin
-                  ? [
-                      ['sign-in-alt', 'Login', 'Hari ini, 14.40'],
-                      ['brain', 'Melatih ulang model v1.3', '4 Des 2026'],
-                      ['user-add', 'Menambah pengguna dr. Maya', '1 Des 2026'],
-                    ]
-                  : [
-                      ['sign-in-alt', 'Login', 'Hari ini, 14.05'],
-                      ['edit', 'Mengoreksi Sel 3 · RM-00231', '4 Des 2026'],
-                      ['badge-check', 'Memverifikasi 5 pemeriksaan', '3 Des 2026'],
-                    ]
-                ).map(([ic, t, d]) => (
+                {[
+                  ['sign-in-alt', 'Login terakhir', user?.lastLogin || '—'],
+                  ['calendar', 'Terdaftar sejak', user?.since ?? '—'],
+                  [isAdmin ? 'shield-check' : 'stethoscope', 'Peran', isAdmin ? 'Admin' : 'Dokter'],
+                ].map(([ic, t, d]) => (
                   <li key={t} className="flex items-center gap-3">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] bg-white text-ink-2 shadow-card">
                       <Fi name={ic} size={14} />
@@ -228,15 +260,20 @@ export default function Profil({ role }: { role: Role }) {
               <form onSubmit={changePw}>
                 <h2 className="card-title">Ganti password</h2>
                 <p className="mt-1 text-[14px] text-ink-3">Gunakan minimal 8 karakter dengan huruf besar dan angka.</p>
+                {user?.mustChangePassword && (
+                  <p className="mt-4 flex gap-2 rounded-[14px] bg-warn-bg px-4 py-3 text-[14px] text-warn-fg">
+                    <Fi name="exclamation" size={14} className="mt-0.5 shrink-0" /> Anda masuk dengan password sementara. Ganti password dulu sebelum memakai PapScan.
+                  </p>
+                )}
                 <div className="mt-5 grid gap-x-4 gap-y-5 md:grid-cols-2">
                   <Field label="Password lama" htmlFor="po" className="md:col-span-2">
-                    <IconInput icon="lock" id="po" type="password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+                    <IconInput icon="lock" id="po" type="password" autoComplete="current-password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
                   </Field>
                   <Field label="Password baru" htmlFor="p1">
-                    <IconInput icon="key" id="p1" type="password" placeholder="Minimal 8 karakter" value={pw.n1} onChange={(e) => setPw({ ...pw, n1: e.target.value })} />
+                    <IconInput icon="key" id="p1" type="password" autoComplete="new-password" placeholder="Minimal 8 karakter" value={pw.n1} onChange={(e) => setPw({ ...pw, n1: e.target.value })} />
                   </Field>
                   <Field label="Ulangi password baru" htmlFor="p2">
-                    <IconInput icon="key" id="p2" type="password" value={pw.n2} onChange={(e) => setPw({ ...pw, n2: e.target.value })} />
+                    <IconInput icon="key" id="p2" type="password" autoComplete="new-password" value={pw.n2} onChange={(e) => setPw({ ...pw, n2: e.target.value })} />
                   </Field>
                 </div>
                 <div className="mt-4 flex items-center gap-3">
@@ -256,7 +293,7 @@ export default function Profil({ role }: { role: Role }) {
                   </p>
                 )}
                 <div className="mt-6 flex justify-end border-t border-line pt-5">
-                  <Button type="submit" className="h-12">
+                  <Button type="submit" className="h-12" disabled={pwBusy}>
                     <Fi name="lock" /> Ganti password
                   </Button>
                 </div>

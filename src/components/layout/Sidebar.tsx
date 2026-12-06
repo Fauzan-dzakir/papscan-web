@@ -20,12 +20,12 @@ interface NavItem {
 }
 
 export function useNav(role: Role): NavItem[] {
-  const { feedbackCount } = useApp()
+  const { feedbackCount, reviewCount } = useApp()
   if (role === 'admin')
     return [
       { to: '/admin', label: 'Dashboard', icon: 'apps', end: true },
       { to: '/admin/model', label: 'Manajemen Model', icon: 'brain' },
-      { to: '/admin/feedback', label: 'Feedback Dokter', icon: 'comment-medical', badge: Math.min(feedbackCount, 999), badgeTone: 'blue' },
+      { to: '/admin/feedback', label: 'Feedback Dokter', icon: 'comment-medical', badge: feedbackCount ? Math.min(feedbackCount, 999) : undefined, badgeTone: 'blue' },
       { to: '/admin/pengguna', label: 'Pengguna', icon: 'users-alt' },
     ]
   return [
@@ -33,7 +33,7 @@ export function useNav(role: Role): NavItem[] {
     { to: '/dokter/pemeriksaan-baru', label: 'Pemeriksaan Baru', icon: 'microscope', tour: 'nav-periksa' },
     { to: '/dokter/pasien', label: 'Pasien', icon: 'users', tour: 'nav-pasien' },
     { to: '/dokter/riwayat', label: 'Riwayat Pemeriksaan', icon: 'time-past', tour: 'nav-riwayat' },
-    { to: '/dokter/review', label: 'Review & Evaluasi', icon: 'list-check', badge: 7, badgeTone: 'amber', tour: 'nav-review' },
+    { to: '/dokter/review', label: 'Review & Evaluasi', icon: 'list-check', badge: reviewCount || undefined, badgeTone: 'amber', tour: 'nav-review' },
   ]
 }
 
@@ -179,8 +179,8 @@ export function SidebarContent({ role, onNavigate, activeOverride }: { role: Rol
       <ConfirmDialog
         open={askOut}
         onClose={() => setAskOut(false)}
-        onConfirm={() => {
-          signOut()
+        onConfirm={async () => {
+          await signOut()
           navigate('/login')
         }}
         icon="sign-out-alt"
