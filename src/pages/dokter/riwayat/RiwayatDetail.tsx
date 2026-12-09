@@ -36,7 +36,8 @@ export default function RiwayatDetail() {
   const [hover, setHover] = useState<number | null>(null)
   const [field, setField] = useState('')
   const [opening, setOpening] = useState(false)
-  const { loadExam } = useApp()
+  const [actionErr, setActionErr] = useState('')
+  const { loadExam, startEdit } = useApp()
 
   useEffect(() => {
     setE(null)
@@ -69,8 +70,11 @@ export default function RiwayatDetail() {
   const corrected = rows.some((x) => x.corrected)
   const abn = rows.filter((x) => groupOf(x.fin) === 'Abnormal')
   const low = rows.filter((x) => needsLook(x.r, threshold) && x.r.evaluation?.kind !== 'agree' && !x.corrected)
-  const isAbn = e.result === 'Abnormal'
   const verified = e.status === 'Terverifikasi' || e.status === 'Dikoreksi'
+  // final: kesimpulan dokter; belum final: hasil sementara menurut sel
+  const shown = verified ? e.result : (e.cellsResult ?? e.result)
+  const isAbn = shown === 'Abnormal'
+  const override = verified && !!e.cellsResult && e.result !== e.cellsResult
   const st = STATUS[e.status]
   const avgConf = rows.length ? Math.round(rows.reduce((s, x) => s + x.r.confidence, 0) / rows.length) : 0
   const usedFields = e.fields.filter((f) => rows.some((x) => x.pos.field === f.id))
@@ -88,11 +92,29 @@ export default function RiwayatDetail() {
     }
   }
 
+  /** Buka hasil final dalam mode ubah hasil (selama batas waktu perubahan). */
+  const edit = async () => {
+    setOpening(true)
+    setActionErr('')
+    try {
+      await startEdit(e.id)
+      nav(EXAM_PATH.results)
+    } catch (x) {
+      setActionErr(errMsg(x))
+      setOpening(false)
+    }
+  }
+
   const timeline = [
     { icon: 'cloud-upload-alt', t: 'Gambar diupload', d: `${e.date}, ${e.time}`, done: true },
     { icon: 'microscope', t: 'Dianalisis model', d: `${e.model} · ${rows.length} sel`, done: true },
     { icon: 'eye', t: 'Ditinjau dokter', d: verified ? (e.verifiedBy ?? e.doctor) : 'Menunggu', done: verified },
-    { icon: corrected ? 'pencil' : 'badge-check', t: corrected ? 'Dikoreksi & final' : 'Terverifikasi', d: verified ? 'Hasil final' : 'Belum final', done: verified },
+    {
+      icon: corrected ? 'pencil' : 'badge-check',
+      t: corrected ? 'Dikoreksi & final' : 'Terverifikasi',
+      d: verified ? (e.revision ? `Diperbarui ${e.revisedAt}` : e.finalizedAt) : 'Belum final',
+      done: verified,
+    },
   ]
 
   return (
@@ -134,14 +156,18 @@ export default function RiwayatDetail() {
                 <Fi name={isAbn ? 'triangle-warning' : 'shield-check'} size={28} />
               </span>
               <div className="min-w-0">
-                <div className={cx('text-[12px] font-bold uppercase tracking-[.12em]', isAbn ? 'text-abnormal-strong' : 'text-normal-fg')}>Kesimpulan akhir</div>
-                <div className={cx('text-[34px] font-bold leading-tight tracking-title', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>{e.result ?? 'Belum dianalisis'}</div>
+                <div className={cx('text-[12px] font-bold uppercase tracking-[.12em]', isAbn ? 'text-abnormal-strong' : 'text-normal-fg')}>
+                  {verified ? 'Kesimpulan akhir dokter' : 'Hasil sementara · belum diverifikasi dokter'}
+                </div>
+                <div className={cx('text-[34px] font-bold leading-tight tracking-title', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>{shown ?? 'Belum dianalisis'}</div>
                 <p className={cx('mt-1 max-w-[640px] text-[14.5px] leading-relaxed', isAbn ? 'text-abnormal-fg/90' : 'text-normal-fg/90')}>
                   {!rows.length
                     ? 'Belum ada sel yang dianalisis.'
-                    : isAbn
-                      ? `${abn.length} dari ${rows.length} sel abnormal. Hasil dianggap abnormal karena minimal satu sel abnormal.`
-                      : 'Semua sel yang dianalisis termasuk kelompok normal.'}
+                    : override
+                      ? `Ditetapkan dokter walaupun berbeda dari hasil sel (${abn.length ? `${abn.length} dari ${rows.length} sel abnormal` : `semua ${rows.length} sel normal`}). Alasannya ada di catatan dokter.`
+                      : isAbn
+                        ? `${abn.length} dari ${rows.length} sel abnormal. Hasil dianggap abnormal karena minimal satu sel abnormal.`
+                        : 'Semua sel yang dianalisis termasuk kelompok normal.'}
                 </p>
                 {abn.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -223,6 +249,43 @@ export default function RiwayatDetail() {
             )}
           </div>
         )}
+
+        {verified &&
+          (e.editable ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-[#C4B5FD] bg-violet-bg/60 p-5 print:hidden">
+              <div className="flex items-center gap-3">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] bg-white text-violet-fg">
+                  <Fi name="time-check" size={18} />
+                </span>
+                <div>
+                  <div className="font-semibold text-ink">
+                    Hasil masih bisa diubah sampai {e.editableUntil}
+                    {e.editDaysLeft != null && <span className="font-normal text-violet-fg"> · {e.editDaysLeft <= 1 ? 'hari terakhir' : `sisa ${e.editDaysLeft} hari`}</span>}
+                  </div>
+                  <div className="text-[14px] text-violet-fg">
+                    {verifier
+                      ? 'Bila diagnosis berubah saat pasien kontrol, ubah evaluasi sel, kesimpulan, atau catatan. Nomor laporan tetap; laporan ditandai diperbarui.'
+                      : 'Dokter masih bisa memperbarui hasil bila diagnosis berubah saat pasien kontrol.'}
+                  </div>
+                  {actionErr && (
+                    <p role="alert" className="mt-1 flex items-center gap-1.5 text-[13px] text-danger-fg">
+                      <Fi name="exclamation" size={12} /> {actionErr}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {verifier && (
+                <Button variant="outline" className="h-11 gap-2 bg-white" onClick={edit} disabled={opening}>
+                  <Fi name={opening ? 'spinner' : 'pencil'} size={15} className={opening ? 'spin' : undefined} /> Ubah hasil
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 rounded-card bg-surface px-5 py-4 text-[14px] text-ink-2 print:hidden">
+              <Fi name="lock" size={16} className="text-ink-3" />
+              Hasil terkunci sejak {e.editableUntil} ({e.editDays} hari setelah diverifikasi) dan tidak bisa diubah lagi.
+            </div>
+          ))}
 
         <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
           {/* ===== Gambar + lokasi sel ===== */}
@@ -322,8 +385,10 @@ export default function RiwayatDetail() {
                 <Row icon="settings-sliders" k="Batas confidence" v={`${threshold}%`} />
                 <Row icon="picture" k="File gambar" v={`${usedFields.length} file`} />
                 <Row icon="stopwatch" k="Waktu analisis" v={e.analysisSeconds != null ? `${e.analysisSeconds.toLocaleString('id-ID')} detik` : '-'} />
-                {e.reportId && <Row icon="document" k="No. laporan" v={e.reportId} />}
+                {e.reportId && <Row icon="document" k="No. laporan" v={e.revision ? `${e.reportId} · revisi ${e.revision}` : e.reportId} />}
                 <Row icon="user-md" k="Diverifikasi oleh" v={verified ? (e.verifiedBy ?? e.doctor) : <span className="text-ink-3">Belum diverifikasi</span>} />
+                {verified && <Row icon="calendar-clock" k="Tanggal verifikasi" v={e.finalizedAt} />}
+                {e.revision > 0 && <Row icon="pencil" k="Terakhir diubah" v={`${e.revisedAt}${e.revisedBy ? ` · ${e.revisedBy}` : ''}`} />}
               </dl>
             </section>
           </div>

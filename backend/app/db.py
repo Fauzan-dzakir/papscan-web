@@ -5,11 +5,15 @@ postgresql+psycopg://user:sandi@localhost/papscan (pasang paket psycopg dulu).
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.schema import CreateColumn
+
+log = logging.getLogger("papscan")
 
 
 class Base(DeclarativeBase):
@@ -41,6 +45,32 @@ def create_tables() -> None:
     from . import models  # noqa: F401  (mendaftarkan semua tabel)
     assert _engine is not None, "panggil init_engine() dulu"
     Base.metadata.create_all(_engine)
+    for col in upgrade_schema():
+        log.info("database lama diperbarui: kolom %s ditambahkan", col)
+
+
+def upgrade_schema() -> list[str]:
+    """Tambahkan kolom baru yang belum ada ke tabel lama (database dari versi aplikasi sebelumnya).
+
+    `create_all` hanya membuat tabel yang belum ada; tabel lama tidak diubah. Kolom baru di models.py karena itu
+    harus boleh kosong (NULL) atau punya `server_default`, supaya baris lama tetap sah.
+    """
+    assert _engine is not None, "panggil init_engine() dulu"
+    insp = inspect(_engine)
+    quote = _engine.dialect.identifier_preparer.quote
+    added: list[str] = []
+    with _engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl = CreateColumn(col).compile(dialect=_engine.dialect)
+                conn.execute(text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {ddl}"))
+                added.append(f"{table.name}.{col.name}")
+    return added
 
 
 def new_session() -> Session:

@@ -162,9 +162,10 @@ Pemeriksaan yang belum selesai bisa dilanjutkan setelah refresh atau dari Riwaya
 | Upload Gambar | `POST /api/exams/{id}/images` (satu file per request) | cek format/ukuran/resolusi/ketajaman, simpan file asli |
 | Pilih Sel | `POST /api/exams/{id}/images/{imageId}/detect` | usulan kotak sel; dokter menambah/menghapus kotak |
 | Proses Analisis | `POST /api/exams/{id}/analyze {cells}` | crop dari gambar asli → 224×224 → model → Grad-CAM |
-| Hasil Analisis | `PUT /api/exams/{id}/cells/{n}/evaluation` | simpan setuju/koreksi, status ikut diperbarui |
-| Finalisasi | `POST /api/exams/{id}/finalize` | status Terverifikasi/Dikoreksi, nomor laporan `LP-…` |
+| Hasil Analisis | `PUT /api/exams/{id}/cells/{n}/evaluation` · `POST /api/exams/{id}/evaluations` (Setujui semua) | simpan setuju/koreksi, status ikut diperbarui |
+| Finalisasi | `POST /api/exams/{id}/finalize {result, note}` | kesimpulan akhir dokter (Normal/Abnormal), status Terverifikasi/Dikoreksi, nomor laporan `LP-…` |
 | Laporan / Riwayat | `GET /api/exams/{id}` | semua data laporan + URL gambar sel & heatmap |
+| Ubah hasil (≤ 30 hari) | `POST /api/exams/{id}/revise {result, note, items}` | simpan perubahan sebagai satu revisi; nomor laporan tetap |
 
 ### Struktur frontend
 
@@ -289,8 +290,9 @@ Analisis berjalan di CPU: kira-kira 25–75 ms per sel (termasuk Grad-CAM) di la
 | `POST /api/exams/{id}/images` · `DELETE …/images/{imageId}` | dokter / analis | upload + cek kualitas gambar |
 | `POST /api/exams/{id}/images/{imageId}/detect` | dokter / analis | usulan kotak sel |
 | `POST /api/exams/{id}/analyze` | dokter / analis | crop → model → Grad-CAM |
-| `PUT /api/exams/{id}/cells/{n}/evaluation` | dokter | setuju / koreksi / batalkan |
-| `POST /api/exams/{id}/finalize` | dokter | kesimpulan, nomor laporan |
+| `PUT /api/exams/{id}/cells/{n}/evaluation` · `POST /api/exams/{id}/evaluations` | dokter | setuju / koreksi / batalkan (satu sel atau sekaligus) |
+| `POST /api/exams/{id}/finalize` | dokter | kesimpulan akhir (Normal / Abnormal), nomor laporan |
+| `POST /api/exams/{id}/revise` | dokter | ubah hasil final selama batas waktu (`PAPSCAN_EDIT_DAYS`, bawaan 30 hari) |
 | `GET /api/dashboard` · `GET /api/review` | klinik / dokter | dashboard klinik, antrean Review & Evaluasi |
 | `GET /api/model` · `GET/PUT /api/settings` · `GET /api/settings/impact` · `GET /api/health` | semua / admin | model aktif, batas keyakinan, status server |
 | `/api/admin/users…` | admin | kelola pengguna |

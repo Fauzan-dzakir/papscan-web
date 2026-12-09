@@ -1,9 +1,14 @@
-"""Alur pemeriksaan dokter: buat → upload gambar → deteksi sel → analisis model → evaluasi → finalisasi."""
+"""Alur pemeriksaan dokter: buat → upload gambar → deteksi sel → analisis model → evaluasi → finalisasi.
+
+Setelah final, dokter masih bisa mengubah hasil (evaluasi sel, kesimpulan, catatan) lewat /revise selama
+batas waktu perubahan (PAPSCAN_EDIT_DAYS, bawaan 30 hari sejak diverifikasi).
+"""
 from __future__ import annotations
 
 import hashlib
 import time
 import uuid
+from collections import Counter
 
 import numpy as np
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -14,18 +19,20 @@ from sqlalchemy.orm import Session
 from .. import labels as L
 from ..config import get_settings
 from ..db import get_db
-from ..deps import ensure_editable, get_exam, get_models
+from ..deps import ensure_editable, ensure_revisable, get_exam, get_models
 from ..ml.detector import detect_cells
 from ..ml.explain import cam_is_flat, heat_summary, reason_text, render_heatmap, round_percent
 from ..ml.preprocess import box_from_percent, crop_cell, pad_resize
 from ..ml.quality import check_upload
 from ..ml.registry import ModelManager
-from ..models import Cell, Correction, Exam, ExamImage, ModelVersion, Patient, User, utcnow
-from ..schemas import (AnalyzeIn, AnalyzeOut, DetectedCellOut, EvaluationIn, EvaluationResultOut, ExamCreateIn,
-                       ExamDetailOut, ExamRecordOut, FinalizeIn, FinalizeOut, ImageOut)
+from ..models import Cell, Exam, ExamImage, ModelVersion, Patient, User, utcnow
+from ..schemas import (AnalyzeIn, AnalyzeOut, BulkEvaluationIn, BulkEvaluationOut, DetectedCellOut, EvaluationIn,
+                       EvaluationItemIn, EvaluationResultOut, ExamCreateIn, ExamDetailOut, ExamRecordOut, FinalizeIn,
+                       FinalizeOut, ImageOut, ReviseIn, ReviseOut)
 from ..security import require_dokter, require_klinik, require_periksa
-from ..services import (audit, cell_out, exam_record, field_out, get_threshold, image_out,
-                        needs_review, next_exam_id, next_report_id, patient_out, patient_stats, recompute_status)
+from ..services import (apply_evaluation, audit, cell_out, cells_result, edit_window, exam_record, field_out,
+                        get_threshold, image_out, needs_review, next_exam_id, next_report_id, patient_out,
+                        patient_stats, recompute_status)
 from ..storage import exam_dir, remove_exam_files, remove_file
 
 router = APIRouter(prefix="/api/exams", tags=["pemeriksaan"])
@@ -82,6 +89,7 @@ def exam_detail(exam_id: str, db: Session = Depends(get_db), _: User = Depends(r
     e = get_exam(db, exam_id)
     thr = get_threshold(db)
     mv = db.get(ModelVersion, e.model_version) if e.model_version else None
+    editable, until, days_left = edit_window(e)
     return ExamDetailOut(
         **exam_record(e).model_dump(),
         patient=patient_out(e.patient, patient_stats(db, [e.patient_id])),
@@ -91,7 +99,10 @@ def exam_detail(exam_id: str, db: Session = Depends(get_db), _: User = Depends(r
         saved_at=L.datetime_label(e.finalized_at),
         analysis_seconds=round(e.analysis_ms / 1000, 1) if e.analysis_ms is not None else None,
         threshold=thr, model_mode=e.model_mode, model_accuracy=mv.accuracy if mv else None,
-        verified_by=e.verifier.name if e.verifier else None)
+        verified_by=e.verifier.name if e.verifier else None, cells_result=cells_result(e), editable=editable,
+        editable_until=L.datetime_label(until), edit_days_left=days_left, edit_days=get_settings().edit_days,
+        revised_at=L.datetime_label(e.revised_at), revised_by=e.reviser.name if e.reviser else None,
+        revision=e.revision or 0)
 
 
 @router.delete("/{exam_id}")
@@ -258,6 +269,20 @@ def analyze(exam_id: str, body: AnalyzeIn, db: Session = Depends(get_db), user: 
 
 # ---------- evaluasi dokter ----------
 
+def _cells_by_n(exam: Exam, items: list[EvaluationItemIn]) -> tuple[dict[int, Cell], dict[int, EvaluationItemIn]]:
+    """Sel pemeriksaan per nomor + item evaluasi per nomor (nomor yang sama dua kali: yang terakhir dipakai)."""
+    cells = {c.n: c for c in exam.cells}
+    by_n = {it.n: it for it in items}
+    missing = sorted(by_n.keys() - cells.keys())
+    if missing:
+        raise HTTPException(404, f"Sel {', '.join(map(str, missing))} tidak ditemukan di {exam.id}.")
+    return cells, by_n
+
+
+def _final_status(exam: Exam) -> str:
+    return "Dikoreksi" if any(c.evaluation == "corrected" for c in exam.cells) else "Terverifikasi"
+
+
 @router.put("/{exam_id}/cells/{n}/evaluation", response_model=EvaluationResultOut)
 def evaluate(exam_id: str, n: int, body: EvaluationIn, db: Session = Depends(get_db),
              user: User = Depends(require_dokter)):
@@ -267,52 +292,88 @@ def evaluate(exam_id: str, n: int, body: EvaluationIn, db: Session = Depends(get
     cell = next((c for c in exam.cells if c.n == n), None)
     if cell is None:
         raise HTTPException(404, f"Sel {n} tidak ditemukan di {exam_id}.")
-    note = body.note.strip()
-    if body.kind == "corrected":
-        if not body.to or body.to == cell.predicted:
-            raise HTTPException(422, "Pilih jenis sel yang berbeda dari tebakan model.")
-        cell.evaluation, cell.corrected_to, cell.eval_note = "corrected", body.to, note
-        if cell.correction is None:
-            cell.correction = Correction(exam_id=exam.id, from_type=cell.predicted, to_type=body.to, note=note,
-                                         doctor_id=user.id)
-        else:
-            corr = cell.correction
-            corr.to_type, corr.note, corr.doctor_id, corr.created_at = body.to, note, user.id, utcnow()
-            corr.use, corr.reviewed, corr.doubt = True, False, None
-    else:
-        cell.evaluation, cell.corrected_to = body.kind, None
-        cell.eval_note = note if body.kind == "agree" else ""
-        cell.correction = None                    # koreksi lama (bila ada) dihapus
-    done = body.kind != "pending"
-    cell.evaluated_by, cell.evaluated_at = (user.id, utcnow()) if done else (None, None)
+    changed = apply_evaluation(cell, body.kind, body.to, body.note, user)
     threshold = get_threshold(db)
     recompute_status(exam, threshold)
-    audit(db, user, f"evaluasi_{body.kind}", "cell", f"{exam.id}#{n}", ke=body.to)
+    if changed:
+        audit(db, user, f"evaluasi_{body.kind}", "cell", f"{exam.id}#{n}", ke=body.to)
     db.commit()
     return EvaluationResultOut(cell=cell_out(cell, threshold), exam_status=exam.status,
                                pending=sum(c.evaluation == "pending" for c in exam.cells),
                                corrected=sum(c.evaluation == "corrected" for c in exam.cells))
 
 
+@router.post("/{exam_id}/evaluations", response_model=BulkEvaluationOut)
+def evaluate_many(exam_id: str, body: BulkEvaluationIn, db: Session = Depends(get_db),
+                  user: User = Depends(require_dokter)):
+    """Evaluasi beberapa sel sekaligus, mis. "Setujui semua" (atau membatalkannya). Semua tersimpan atau tidak sama sekali."""
+    exam = get_exam(db, exam_id)
+    ensure_editable(exam)
+    cells, items = _cells_by_n(exam, body.items)
+    changed = [n for n, it in sorted(items.items()) if apply_evaluation(cells[n], it.kind, it.to, it.note, user)]
+    threshold = get_threshold(db)
+    recompute_status(exam, threshold)
+    if changed:
+        audit(db, user, "evaluasi_massal", "exam", exam.id, sel=changed,
+              jenis=dict(Counter(items[n].kind for n in changed)))
+    db.commit()
+    return BulkEvaluationOut(cells=[cell_out(cells[n], threshold) for n in changed], changed=changed,
+                             exam_status=exam.status, pending=sum(c.evaluation == "pending" for c in exam.cells),
+                             corrected=sum(c.evaluation == "corrected" for c in exam.cells))
+
+
 @router.post("/{exam_id}/finalize", response_model=FinalizeOut)
 def finalize(exam_id: str, body: FinalizeIn, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
-    """Simpan kesimpulan dokter. Status jadi Dikoreksi (ada koreksi) atau Terverifikasi; koreksi masuk dataset feedback."""
+    """Simpan kesimpulan dokter (Normal / Abnormal; bawaannya mengikuti hasil sel). Status jadi Dikoreksi (ada
+    koreksi) atau Terverifikasi; koreksi masuk dataset feedback."""
     exam = get_exam(db, exam_id)
     ensure_editable(exam)
     if not exam.cells:
         raise HTTPException(409, "Belum ada hasil analisis untuk diverifikasi.")
     threshold = get_threshold(db)
     pending_review = sum(needs_review(c, threshold) for c in exam.cells)
-    exam.final_result = L.exam_group([c.final_type for c in exam.cells])
-    exam.status = "Dikoreksi" if any(c.evaluation == "corrected" for c in exam.cells) else "Terverifikasi"
+    by_cells = cells_result(exam)
+    exam.final_result = body.result or by_cells
+    exam.status = _final_status(exam)
     exam.conclusion, exam.note = body.conclusion.strip(), body.note.strip()
     exam.verified_by, exam.finalized_at = user.id, utcnow()
 
     def assign():
         exam.report_id = next_report_id(db)
         audit(db, user, "finalisasi", "exam", exam.id, status=exam.status, hasil=exam.final_result,
-              sel_ragu_belum_dievaluasi=pending_review)
+              hasil_sel=by_cells, sel_ragu_belum_dievaluasi=pending_review)
 
     _commit_with_retry(db, assign)
     return FinalizeOut(ok=True, exam_id=exam.id, report_id=exam.report_id, status=exam.status,
                        result=exam.final_result, saved_at=L.datetime_label(exam.finalized_at), verified_by=user.name)
+
+
+@router.post("/{exam_id}/revise", response_model=ReviseOut)
+def revise(exam_id: str, body: ReviseIn, db: Session = Depends(get_db), user: User = Depends(require_dokter)):
+    """Ubah hasil yang sudah final (evaluasi sel, kesimpulan, catatan) selama batas waktu perubahan.
+
+    Semua perubahan disimpan sekaligus sebagai satu revisi; nomor laporan dan waktu verifikasi pertama tetap.
+    """
+    exam = get_exam(db, exam_id)
+    ensure_revisable(exam)
+    cells, items = _cells_by_n(exam, body.items)
+    changed_cells = [n for n, it in sorted(items.items())
+                     if apply_evaluation(cells[n], it.kind, it.to, it.note, user)]
+    note, conclusion = body.note.strip(), body.conclusion.strip()
+    old_result = exam.final_result
+    note_changed = note != (exam.note or "")
+    changed = bool(changed_cells) or body.result != old_result or note_changed or conclusion != (exam.conclusion or "")
+    if changed:
+        exam.final_result, exam.note, exam.conclusion = body.result, note, conclusion
+        exam.status = _final_status(exam)
+        exam.revised_at, exam.revised_by = utcnow(), user.id
+        exam.revision = (exam.revision or 0) + 1
+        audit(db, user, "ubah_hasil", "exam", exam.id, revisi=exam.revision, sel=changed_cells,
+              hasil=[old_result, body.result] if body.result != old_result else None, catatan_diubah=note_changed,
+              hasil_sel=cells_result(exam))
+        db.commit()
+    return ReviseOut(ok=True, exam_id=exam.id, report_id=exam.report_id or "-", status=exam.status,
+                     result=exam.final_result, saved_at=L.datetime_label(exam.finalized_at),
+                     verified_by=exam.verifier.name if exam.verifier else "-", changed=changed,
+                     revision=exam.revision or 0, revised_at=L.datetime_label(exam.revised_at),
+                     revised_by=user.name if changed else (exam.reviser.name if exam.reviser else None))

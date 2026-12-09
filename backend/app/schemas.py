@@ -141,6 +141,8 @@ class ExamRecordOut(Api):
     doctor: str
     model: str
     created_at: str | None = None
+    abnormal: int = 0                         # jumlah sel abnormal (jenis akhir setelah evaluasi dokter)
+    abnormal_types: list[CellTypeLit] = Field(default_factory=list)
 
 
 class ImageOut(Api):
@@ -228,6 +230,7 @@ class CellResultOut(Api):
     final_type: CellTypeLit
     group: GroupLit
     final_group: GroupLit
+    locked: bool = False                      # koreksinya sudah masuk dataset latih ulang: evaluasi terkunci
 
 
 class AnalyzeOut(Api):
@@ -256,9 +259,36 @@ class EvaluationResultOut(Api):
     corrected: int
 
 
+class EvaluationItemIn(EvaluationIn):
+    n: int = Field(ge=1)                      # nomor sel di pemeriksaan
+
+
+class BulkEvaluationIn(Api):
+    """Evaluasi beberapa sel sekaligus, mis. "Setujui semua" atau membatalkannya."""
+    items: list[EvaluationItemIn] = Field(min_length=1, max_length=200)
+
+
+class BulkEvaluationOut(Api):
+    cells: list[CellResultOut]                # sel yang berubah
+    changed: list[int]
+    exam_status: StatusLit
+    pending: int
+    corrected: int
+
+
 class FinalizeIn(Api):
-    conclusion: str = Field(min_length=1, max_length=200)
+    # kesimpulan akhir dokter; kosong = mengikuti hasil sel (abnormal bila minimal 1 sel abnormal)
+    result: GroupLit | None = None
+    conclusion: str = Field(default="", max_length=200)      # teks bebas lama (opsional)
     note: str = Field(default="", max_length=4000)
+
+
+class ReviseIn(Api):
+    """Ubah hasil yang sudah final (masih dalam batas waktu perubahan). Perubahan disimpan sekaligus."""
+    result: GroupLit
+    note: str = Field(default="", max_length=4000)
+    conclusion: str = Field(default="", max_length=200)
+    items: list[EvaluationItemIn] = Field(default_factory=list, max_length=200)
 
 
 class FinalizeOut(Api):
@@ -269,6 +299,13 @@ class FinalizeOut(Api):
     result: GroupLit
     saved_at: str
     verified_by: str
+
+
+class ReviseOut(FinalizeOut):
+    changed: bool                             # False = tidak ada yang berbeda, tidak dicatat sebagai revisi
+    revision: int
+    revised_at: str
+    revised_by: str | None
 
 
 class ExamDetailOut(ExamRecordOut):
@@ -287,6 +324,14 @@ class ExamDetailOut(ExamRecordOut):
     model_mode: str | None
     model_accuracy: float | None
     verified_by: str | None
+    cells_result: GroupLit | None             # hasil menurut sel saja (abnormal bila minimal 1 sel abnormal)
+    editable: bool                            # final dan masih dalam batas waktu perubahan
+    editable_until: str                       # label batas waktu perubahan ("-" bila belum final)
+    edit_days_left: int | None
+    edit_days: int
+    revised_at: str
+    revised_by: str | None
+    revision: int
 
 
 # ---------- pengaturan & admin ----------
@@ -298,6 +343,7 @@ class SettingsOut(Api):
     normal_types: list[str]
     abnormal_types: list[str]
     min_feedback: int
+    edit_days: int = 30                       # hasil final masih bisa diubah dokter selama N hari
 
 
 class SettingsIn(Api):
