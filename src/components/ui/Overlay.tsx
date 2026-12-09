@@ -58,15 +58,21 @@ export function Modal({
 }) {
   const { mounted, visible } = usePresence(open)
   const panel = useRef<HTMLDivElement>(null)
+  // onClose sering berupa fungsi inline yang berubah tiap render; lewat ref supaya efek di bawah hanya berjalan
+  // saat modal dibuka/ditutup (bukan saat mengetik), sehingga fokus tidak meloncat ke tombol Tutup.
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
 
   useEffect(() => {
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dismissable) onClose()
+      if (e.key === 'Escape' && dismissable) closeRef.current()
     }
     document.addEventListener('keydown', onKey)
     const t = window.setTimeout(() => {
+      // jangan rebut fokus bila pengguna sudah mengklik kolom di dalam popup (spasi lalu "menekan" tombol Tutup)
+      if (panel.current?.contains(document.activeElement)) return
       const el = panel.current?.querySelector<HTMLElement>('[data-autofocus], button, select, textarea, input')
       el?.focus()
     }, 60)
@@ -77,7 +83,7 @@ export function Modal({
       document.body.style.overflow = ''
       prev?.focus?.()
     }
-  }, [open, onClose, dismissable])
+  }, [open, dismissable])
 
   if (!mounted) return null
   return createPortal(
@@ -134,6 +140,7 @@ export function ConfirmDialog({
   confirmVariant = 'primary',
   children,
   busy,
+  disabled,
 }: {
   open: boolean
   onClose: () => void
@@ -147,6 +154,8 @@ export function ConfirmDialog({
   confirmVariant?: Variant
   children?: ReactNode
   busy?: boolean
+  /** tombol konfirmasi nonaktif (mis. belum ada yang dipilih) */
+  disabled?: boolean
 }) {
   return (
     <Modal
@@ -162,7 +171,7 @@ export function ConfirmDialog({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             {cancelLabel}
           </Button>
-          <Button variant={confirmVariant} onClick={onConfirm} disabled={busy} data-autofocus>
+          <Button variant={confirmVariant} onClick={onConfirm} disabled={busy || disabled} data-autofocus>
             {busy && <Fi name="spinner" className="spin" />}
             {confirmLabel}
           </Button>
