@@ -70,7 +70,11 @@ class Patient(Base):
 
 
 class Exam(Base):
-    """Satu pemeriksaan pap smear. Status: Draft → Perlu ditinjau / Menunggu verifikasi → Terverifikasi / Dikoreksi."""
+    """Satu pemeriksaan pap smear. Status: Draft → Perlu ditinjau / Menunggu verifikasi → Terverifikasi / Dikoreksi.
+
+    Setelah final, dokter masih bisa mengubah evaluasi sel, kesimpulan, dan catatan selama
+    `edit_days` hari sejak `finalized_at` (lihat services.edit_deadline); tiap perubahan menaikkan `revision`.
+    """
     __tablename__ = "exams"
     __table_args__ = (UniqueConstraint("year", "seq"),)
 
@@ -81,7 +85,9 @@ class Exam(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(24), default="Draft", index=True)
     model_result: Mapped[str | None] = mapped_column(String(10), default=None)   # hasil model: Normal / Abnormal
-    final_result: Mapped[str | None] = mapped_column(String(10), default=None)   # setelah evaluasi dokter
+    # kesimpulan akhir dokter (Normal / Abnormal). Bawaannya mengikuti hasil sel (abnormal bila ≥ 1 sel
+    # abnormal), tetapi dokter boleh menetapkan lain.
+    final_result: Mapped[str | None] = mapped_column(String(10), default=None)
     model_version: Mapped[str | None] = mapped_column(String(40), default=None)
     model_mode: Mapped[str | None] = mapped_column(String(10), default=None)     # model | demo
     conclusion: Mapped[str] = mapped_column(String(200), default="")
@@ -90,12 +96,17 @@ class Exam(Base):
     analysis_ms: Mapped[int | None] = mapped_column(Integer, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
-    finalized_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)     # verifikasi pertama
     verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), default=None)
+    # perubahan setelah final (kolom baru: ditambahkan otomatis ke database lama oleh db.upgrade_schema)
+    revised_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    revised_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), default=None)
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     patient: Mapped[Patient] = relationship(back_populates="exams")
     creator: Mapped[User] = relationship(foreign_keys=[created_by])
     verifier: Mapped[User | None] = relationship(foreign_keys=[verified_by])
+    reviser: Mapped[User | None] = relationship(foreign_keys=[revised_by])
     images: Mapped[list[ExamImage]] = relationship(back_populates="exam", cascade="all, delete-orphan",
                                                    order_by="ExamImage.created_at")
     cells: Mapped[list[Cell]] = relationship(back_populates="exam", cascade="all, delete-orphan", order_by="Cell.n")

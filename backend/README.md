@@ -100,13 +100,27 @@ penolakan zip berbahaya, dan alat impor + pengecekan model (`check_bundle.py`) d
 Pengelompokan normal/abnormal mengikuti `PAPSCAN_VERSI` (bawaan 2 = metaplastic abnormal, sama dengan
 `groupOf()` di `src/lib/cells.ts`).
 
+## Kesimpulan dan perubahan hasil
+
+- **Kesimpulan akhir pasien** (Normal / Abnormal) ditetapkan dokter saat finalisasi. Sarannya mengikuti hasil sel
+  (abnormal bila minimal satu sel abnormal); dokter boleh menetapkan lain dengan alasan di catatan. API mengirim
+  keduanya: `result` (kesimpulan dokter) dan `cellsResult` (menurut sel).
+- **Setujui semua**: dokter menyetujui hasil model untuk banyak sel sekaligus (`POST …/evaluations`); tiap sel tetap
+  bisa dibuka untuk diubah atau dikoreksi satu per satu.
+- **Ubah hasil**: setelah diverifikasi, dokter masih bisa mengubah evaluasi sel, kesimpulan, dan catatan selama
+  `PAPSCAN_EDIT_DAYS` hari (bawaan 30), mis. bila diagnosis berubah saat pasien kontrol. Perubahan disimpan
+  sekaligus sebagai satu revisi (`POST …/revise`): nomor laporan dan tanggal verifikasi pertama tetap, laporan
+  ditandai "Revisi ke-N", dan semuanya tercatat di jejak audit. Setelah batas waktu, hasil terkunci. Koreksi sel
+  yang sudah masuk dataset latih ulang tidak bisa diubah lagi.
+- Database lama otomatis mendapat kolom baru saat server dinyalakan (`db.upgrade_schema`), data lama tetap.
+
 ## Keamanan dan privasi
 
 - Kata sandi disimpan sebagai hash PBKDF2-SHA256; login terkunci 5 menit setelah 5 kali salah.
 - Sesi memakai cookie HttpOnly + SameSite=Lax (tidak bisa dibaca JavaScript), ditambah cek asal halaman untuk
   permintaan yang mengubah data. Ganti kata sandi atau menonaktifkan akun langsung mengakhiri sesi lain.
 - Hak akses per peran:
-  - **dokter**: semua alur klinis, termasuk verifikasi sel, finalisasi, dan antrean Review;
+  - **dokter**: semua alur klinis, termasuk verifikasi sel, finalisasi, ubah hasil (selama batas waktu), dan antrean Review;
   - **analis lab**: mendaftarkan pasien dan menyiapkan pemeriksaan (upload, pilih sel, analisis), tanpa verifikasi;
   - **kepala klinik**: hanya membaca (dashboard, pasien, riwayat, laporan);
   - **admin**: pengguna, model, dan pengaturan, tanpa akses data pasien maupun gambar lapang pandang; hanya crop
@@ -130,8 +144,10 @@ Pengelompokan normal/abnormal mengikuti `PAPSCAN_VERSI` (bawaan 2 = metaplastic 
 | `POST /api/exams/{id}/images` · `DELETE …/images/{imageId}` | dokter / analis | upload + cek kualitas gambar |
 | `POST /api/exams/{id}/images/{imageId}/detect` | dokter / analis | usulan kotak sel |
 | `POST /api/exams/{id}/analyze` | dokter / analis | crop → model → Grad-CAM |
-| `PUT /api/exams/{id}/cells/{n}/evaluation` | dokter | setuju / koreksi / batalkan |
-| `POST /api/exams/{id}/finalize` | dokter | kesimpulan, nomor laporan |
+| `PUT /api/exams/{id}/cells/{n}/evaluation` | dokter | setuju / koreksi / batalkan satu sel |
+| `POST /api/exams/{id}/evaluations` | dokter | evaluasi banyak sel sekaligus (Setujui semua) |
+| `POST /api/exams/{id}/finalize` | dokter | kesimpulan akhir (Normal / Abnormal), nomor laporan |
+| `POST /api/exams/{id}/revise` | dokter | ubah hasil final selama batas waktu (`PAPSCAN_EDIT_DAYS`) |
 | `GET /api/dashboard` | klinik | dashboard klinik |
 | `GET /api/review` | dokter | antrean Review & Evaluasi |
 | `GET /api/model` · `GET/PUT /api/settings` · `GET /api/settings/impact` · `GET /api/health` | semua / admin | model aktif, batas keyakinan, perkiraan dampak, status server |

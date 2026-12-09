@@ -43,7 +43,8 @@ def _settings_out(db: Session) -> SettingsOut:
     abn = L.abnormal_types()
     return SettingsOut(threshold=get_threshold(db), threshold_changed_at=threshold_changed_label(db),
                        versi=get_settings().versi, normal_types=[t for t in L.CELL_TYPES if t not in abn],
-                       abnormal_types=abn, min_feedback=get_settings().min_feedback)
+                       abnormal_types=abn, min_feedback=get_settings().min_feedback,
+                       edit_days=get_settings().edit_days)
 
 
 @router.get("/settings", response_model=SettingsOut)

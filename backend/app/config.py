@@ -69,6 +69,7 @@ class Settings:
     min_feedback: int
     default_threshold: int
     pbkdf2_iterations: int
+    edit_days: int            # hasil final masih bisa diubah dokter selama N hari sejak diverifikasi
 
     @property
     def tz(self) -> timezone:
@@ -118,4 +119,5 @@ def get_settings() -> Settings:
         min_feedback=int(_env("PAPSCAN_MIN_FEEDBACK", "100")),
         default_threshold=int(_env("PAPSCAN_THRESHOLD", "70")),
         pbkdf2_iterations=int(_env("PAPSCAN_PBKDF2_ITER", "600000")),
+        edit_days=max(0, int(_env("PAPSCAN_EDIT_DAYS", "30"))),
     )

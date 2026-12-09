@@ -1,15 +1,17 @@
 """Logika bersama router: ubah baris database ke bentuk JSON frontend, nomor otomatis, pengaturan, audit."""
 from __future__ import annotations
 
-from datetime import date, datetime
+import math
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from . import labels as L
 from .config import get_settings
-from .models import AuditLog, Cell, Exam, ExamImage, Patient, Setting, User, utcnow
+from .models import AuditLog, Cell, Correction, Exam, ExamImage, Patient, Setting, User, utcnow
 from .schemas import (CellResultOut, EvaluationOut, ExamRecordOut, FieldOut, Heat, ImageOut, PatientOut, UserOut)
 from .storage import file_url
 
@@ -123,16 +125,40 @@ def next_report_id(db: Session) -> str:
 
 
 def exam_result(e: Exam) -> str | None:
+    """Hasil yang ditampilkan: kesimpulan dokter bila sudah final, selain itu hasil model."""
     return e.final_result or e.model_result
+
+
+def cells_result(e: Exam) -> str | None:
+    """Hasil menurut sel saja (jenis akhir setelah evaluasi dokter): Abnormal bila minimal satu sel abnormal."""
+    return L.exam_group([c.final_type for c in e.cells]) if e.cells else None
+
+
+def edit_deadline(e: Exam) -> datetime | None:
+    """Batas waktu perubahan hasil final: `edit_days` hari sejak pemeriksaan pertama kali diverifikasi."""
+    if e.status not in FINAL_STATUSES or e.finalized_at is None:
+        return None
+    return e.finalized_at + timedelta(days=get_settings().edit_days)
+
+
+def edit_window(e: Exam) -> tuple[bool, datetime | None, int | None]:
+    """(masih bisa diubah, batas waktu, sisa hari dibulatkan ke atas). Belum final → (False, None, None)."""
+    until = edit_deadline(e)
+    if until is None:
+        return False, None, None
+    left = (until - utcnow()).total_seconds()
+    return (True, until, math.ceil(left / 86400)) if left > 0 else (False, until, 0)
 
 
 def exam_record(e: Exam) -> ExamRecordOut:
     final = e.status in FINAL_STATUSES
+    abn = [c.final_type for c in e.cells if L.group_of(c.final_type) == "Abnormal"]
     return ExamRecordOut(
         id=e.id, patient_id=e.patient_id, patient_name=e.patient.name, date=L.date_label(e.created_at),
         date_sort=L.date_sort(e.created_at), time=L.time_label(e.created_at), cells=len(e.cells),
         result=exam_result(e), status=e.status, doctor=e.verifier.name if final and e.verifier else "-",
-        model=e.model_version or "-", created_at=L.iso(e.created_at))
+        model=e.model_version or "-", created_at=L.iso(e.created_at), abnormal=len(abn),
+        abnormal_types=sorted(set(abn), key=L.CELL_TYPES.index))
 
 
 def image_out(img: ExamImage) -> ImageOut:
@@ -158,7 +184,49 @@ def cell_out(c: Cell, threshold: int) -> CellResultOut:
         crop=file_url(c.exam_id, "cells", c.crop_file), field=c.image_id, x=c.x, y=c.y, size=c.size,
         manual=c.manual, p_abnormal=round(c.p_abnormal * 100), flagged=c.flagged,
         low_confidence=c.confidence < threshold, evaluation=ev, final_type=c.final_type,
-        group=L.group_of(c.predicted), final_group=L.group_of(c.final_type))
+        group=L.group_of(c.predicted), final_group=L.group_of(c.final_type), locked=correction_locked(c))
+
+
+def correction_locked(c: Cell) -> bool:
+    """Koreksi sel sudah masuk putaran latih ulang (dataset sudah diekspor), jadi evaluasinya tidak boleh berubah."""
+    corr = c.correction if c.evaluation == "corrected" else None
+    return corr is not None and (corr.round_job is not None or corr.used_in_version is not None)
+
+
+def apply_evaluation(cell: Cell, kind: str, to: str | None, note: str, user: User) -> bool:
+    """Setuju (agree), koreksi (corrected), atau batalkan evaluasi (pending) satu sel.
+
+    Koreksi masuk dataset feedback; koreksi yang dibatalkan ikut dihapus. Kembalikan False bila tidak ada yang berubah.
+    """
+    note = (note or "").strip()
+    if kind == "corrected":
+        if not to or to == cell.predicted:
+            raise HTTPException(422, f"Sel {cell.n}: pilih jenis sel yang berbeda dari tebakan model.")
+        same = cell.evaluation == "corrected" and cell.corrected_to == to and (cell.eval_note or "") == note
+    elif kind == "agree":
+        same = cell.evaluation == "agree" and (cell.eval_note or "") == note
+    else:
+        same = cell.evaluation == "pending"
+    if same:
+        return False
+    if correction_locked(cell):
+        raise HTTPException(409, f"Koreksi sel {cell.n} sudah masuk dataset latih ulang model, "
+                                 "jadi evaluasinya tidak bisa diubah lagi.")
+    if kind == "corrected":
+        cell.evaluation, cell.corrected_to, cell.eval_note = "corrected", to, note
+        if cell.correction is None:
+            cell.correction = Correction(exam_id=cell.exam_id, from_type=cell.predicted, to_type=to, note=note,
+                                         doctor_id=user.id)
+        else:                                     # koreksi diubah: admin perlu meninjau ulang
+            corr = cell.correction
+            corr.to_type, corr.note, corr.doctor_id, corr.created_at = to, note, user.id, utcnow()
+            corr.use, corr.reviewed, corr.doubt = True, False, None
+    else:
+        cell.evaluation, cell.corrected_to = kind, None
+        cell.eval_note = note if kind == "agree" else ""
+        cell.correction = None                    # koreksi lama (bila ada) dihapus
+    cell.evaluated_by, cell.evaluated_at = (user.id, utcnow()) if kind != "pending" else (None, None)
+    return True
 
 
 def needs_review(c: Cell, threshold: int) -> bool:
