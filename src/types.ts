@@ -68,12 +68,17 @@ export interface CellResult {
   lowConfidence?: boolean
   evaluation?: Evaluation
   finalType?: CellType
+  /** koreksinya sudah masuk dataset latih ulang: evaluasi sel ini tidak bisa diubah lagi */
+  locked?: boolean
 }
 
 export type Evaluation =
   | { kind: 'pending' }
   | { kind: 'agree' }
   | { kind: 'corrected'; to: CellType; note: string }
+
+/** Evaluasi satu sel dalam permintaan massal (Setujui semua / ubah hasil). */
+export type EvaluationItem = Evaluation & { n: number }
 
 export interface ExamRecord {
   id: string // PS-2026-xxxx
@@ -88,6 +93,9 @@ export interface ExamRecord {
   doctor: string
   model: string
   createdAt?: string
+  /** jumlah & jenis sel abnormal (jenis akhir setelah evaluasi dokter) */
+  abnormal?: number
+  abnormalTypes?: CellType[]
 }
 
 export interface ModelVersion {
@@ -185,6 +193,15 @@ export interface EvaluationResponse {
   corrected: number
 }
 
+export interface BulkEvaluationResponse {
+  /** sel yang berubah */
+  cells: CellResult[]
+  changed: number[]
+  examStatus: ExamStatus
+  pending: number
+  corrected: number
+}
+
 export interface FinalizeResponse {
   ok: boolean
   examId: string
@@ -193,6 +210,14 @@ export interface FinalizeResponse {
   result: Group
   savedAt: string
   verifiedBy: string
+}
+
+export interface ReviseResponse extends FinalizeResponse {
+  /** false = tidak ada yang berbeda (tidak dicatat sebagai revisi) */
+  changed: boolean
+  revision: number
+  revisedAt: string
+  revisedBy: string | null
 }
 
 /** Pemeriksaan yang baru dibuat (belum dianalisis). */
@@ -216,6 +241,19 @@ export interface ExamDetail extends Omit<ExamRecord, 'status' | 'result'> {
   modelMode: string | null
   modelAccuracy: number | null
   verifiedBy: string | null
+  /** hasil menurut sel saja (abnormal bila minimal 1 sel abnormal); `result` = kesimpulan dokter bila sudah final */
+  cellsResult: Group | null
+  /** sudah final dan masih dalam batas waktu perubahan */
+  editable: boolean
+  /** label batas waktu perubahan, '-' bila belum final */
+  editableUntil: string
+  editDaysLeft: number | null
+  /** lama batas waktu perubahan (hari) */
+  editDays: number
+  revisedAt: string
+  revisedBy: string | null
+  /** berapa kali hasil final diubah */
+  revision: number
 }
 
 /* ---------- pengaturan & model ---------- */
@@ -227,6 +265,8 @@ export interface Settings {
   normalTypes: CellType[]
   abnormalTypes: CellType[]
   minFeedback: number
+  /** hasil final masih bisa diubah dokter selama N hari sejak diverifikasi */
+  editDays?: number
 }
 
 /** Sebaran confidence sel yang dianalisis beberapa hari terakhir (perkiraan dampak batas confidence). */

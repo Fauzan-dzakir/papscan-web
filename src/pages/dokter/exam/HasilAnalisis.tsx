@@ -3,16 +3,16 @@ import { useNavigate } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { Badge } from '../../../components/ui/Badge'
-import { Textarea } from '../../../components/ui/Form'
+import { Checkbox, Textarea } from '../../../components/ui/Form'
 import { Fi } from '../../../components/ui/Icon'
 import { ConfirmDialog, Modal, SuccessDialog } from '../../../components/ui/Overlay'
 import { cx } from '../../../lib/cx'
 import { CELL_TYPES, groupOf } from '../../../lib/cells'
 import { useApp } from '../../../context/AppContext'
-import { evaluateCell } from '../../../services/api'
+import { evaluateCell, evaluateCells } from '../../../services/api'
 import { errMsg } from '../../../services/http'
-import type { CellResult, CellType, Evaluation } from '../../../types'
-import { EXAM_PATH, useExamDraft } from './shared'
+import type { CellResult, CellType, Evaluation, EvaluationItem } from '../../../types'
+import { EXAM_PATH, EditBanner, changedCells, useExamDraft } from './shared'
 
 export function finalType(r: CellResult, ev?: Evaluation): CellType {
   return ev?.kind === 'corrected' ? ev.to : r.predicted
@@ -43,7 +43,7 @@ export function SummaryBanner({ results, evals, threshold, compact }: { results:
             <Fi name={isAbn ? 'triangle-warning' : 'shield-check'} size={20} />
           </span>
           <span className="leading-none">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">Kesimpulan</span>
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">{compact ? 'Menurut hasil sel' : 'Kesimpulan sementara'}</span>
             <span className="mt-1 block text-[22px] font-bold tracking-wide">{isAbn ? 'ABNORMAL' : 'NORMAL'}</span>
           </span>
         </div>
@@ -69,7 +69,7 @@ export function SummaryBanner({ results, evals, threshold, compact }: { results:
                   ))}
                 </div>
               )}
-              <div className="mt-2 text-[13px] opacity-90">Pemeriksaan dinyatakan abnormal bila minimal 1 sel abnormal.</div>
+              <div className="mt-2 text-[13px] opacity-90">Abnormal bila minimal 1 sel abnormal. Kesimpulan akhir ditetapkan dokter saat verifikasi.</div>
             </>
           )}
         </div>
@@ -101,6 +101,8 @@ export function SummaryBanner({ results, evals, threshold, compact }: { results:
 }
 
 type Done = { kind: 'agree' | 'corrected'; cell: number; from: CellType; to?: CellType; prev?: Evaluation; nextId?: number }
+/** hasil "Setujui semua": sel yang baru disetujui (untuk dibatalkan) dan sel berikutnya yang belum dievaluasi */
+type BulkDone = { cells: number[]; nextId?: number }
 const AUTO_MS = 3200
 
 export default function HasilAnalisis() {
@@ -110,6 +112,8 @@ export default function HasilAnalisis() {
   const p = draft.patient!
   const examId = draft.examId!
   const results = draft.results
+  /** mode ubah hasil: perubahan disimpan sekaligus di langkah berikutnya, bukan per sel */
+  const editing = !!draft.editing
   const [evals, setEvals] = useState<Record<number, Evaluation>>(draft.evals)
   const [sel, setSel] = useState<number>(() => {
     const low = [...results].filter((r) => needsLook(r, threshold) && !draft.evals[r.id]).sort((a, b) => a.confidence - b.confidence)[0]
@@ -119,6 +123,9 @@ export default function HasilAnalisis() {
   const [correcting, setCorrecting] = useState(false)
   const [askAgree, setAskAgree] = useState(false)
   const [askFinish, setAskFinish] = useState(false)
+  const [askAll, setAskAll] = useState(false)
+  const [withDoubt, setWithDoubt] = useState(false)
+  const [bulkDone, setBulkDone] = useState<BulkDone | null>(null)
   const [done, setDone] = useState<Done | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveErr, setSaveErr] = useState('')
@@ -137,15 +144,39 @@ export default function HasilAnalisis() {
     setCorrecting(true)
   }
 
-  /** Simpan evaluasi satu sel ke server, lalu perbarui draf dengan data sel & status pemeriksaan terbaru. */
+  /**
+   * Simpan evaluasi satu sel ke server, lalu perbarui draf dengan data sel & status pemeriksaan terbaru.
+   * Mode ubah hasil: hanya dicatat di draf (dikirim sekaligus saat Simpan perubahan).
+   */
   const persist = async (cell: number, ev: Evaluation) => {
-    const res = await evaluateCell(examId, cell, ev)
     const next = { ...evals }
     if (ev.kind === 'pending') delete next[cell]
     else next[cell] = ev
+    if (editing) setExam((d) => ({ ...d, evals: next }))
+    else {
+      const res = await evaluateCell(examId, cell, ev)
+      setExam((d) => ({ ...d, evals: next, status: res.examStatus, results: d.results.map((x) => (x.id === cell ? res.cell : x)) }))
+      refreshReviewCount()
+    }
     setEvals(next)
-    setExam((d) => ({ ...d, evals: next, status: res.examStatus, results: d.results.map((x) => (x.id === cell ? res.cell : x)) }))
-    refreshReviewCount()
+    return next
+  }
+
+  /** Sama dengan persist, untuk beberapa sel sekaligus (Setujui semua dan pembatalannya). */
+  const persistMany = async (items: EvaluationItem[]) => {
+    const next = { ...evals }
+    for (const { n, ...ev } of items) {
+      if (ev.kind === 'pending') delete next[n]
+      else next[n] = ev as Evaluation
+    }
+    if (editing) setExam((d) => ({ ...d, evals: next }))
+    else {
+      const res = await evaluateCells(examId, items)
+      const fresh = new Map(res.cells.map((c) => [c.id, c]))
+      setExam((d) => ({ ...d, evals: next, status: res.examStatus, results: d.results.map((x) => fresh.get(x.id) ?? x) }))
+      refreshReviewCount()
+    }
+    setEvals(next)
     return next
   }
 
@@ -216,7 +247,49 @@ export default function HasilAnalisis() {
     }
   }
 
-  const pendingCount = results.filter((x) => !evals[x.id]).length
+  // ----- Setujui semua: sel yang belum dievaluasi; sel ragu hanya ikut bila dokter mencentangnya -----
+  const pendingCells = results.filter((x) => !evals[x.id])
+  const doubtful = pendingCells.filter((x) => needsLook(x, threshold))
+  const confident = pendingCells.filter((x) => !needsLook(x, threshold))
+  const bulkTarget = withDoubt ? pendingCells : confident
+
+  const agreeAll = async () => {
+    if (!bulkTarget.length) return
+    setSaving(true)
+    setSaveErr('')
+    try {
+      const next = await persistMany(bulkTarget.map((x) => ({ n: x.id, kind: 'agree' as const })))
+      setAskAll(false)
+      setWithDoubt(false)
+      setBulkDone({ cells: bulkTarget.map((x) => x.id), nextId: results.find((x) => !next[x.id])?.id })
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const undoAll = async () => {
+    const b = bulkDone
+    setBulkDone(null)
+    if (!b) return
+    try {
+      await persistMany(b.cells.map((n) => ({ n, kind: 'pending' as const })))
+      setSel(b.cells[0])
+    } catch (e) {
+      setSaveErr(errMsg(e))
+    }
+  }
+
+  const afterBulk = () => {
+    const b = bulkDone
+    setBulkDone(null)
+    if (b?.nextId) setSel(b.nextId)
+    else finishNav()
+  }
+
+  const changed = editing ? new Set(changedCells({ ...draft, evals }).map((x) => x.id)) : null
+  const pendingCount = pendingCells.length
   const grp = groupOf(r.predicted)
   const low = r.lowConfidence ?? r.confidence < threshold
   const idx = results.findIndex((x) => x.id === r.id)
@@ -232,20 +305,35 @@ export default function HasilAnalisis() {
             <Fi name="user" size={12} /> {p.name} · {p.id} · {draft.analyzedAt ?? draft.date}
           </span>
         }
-        title="Hasil Analisis"
+        title={editing ? 'Ubah Hasil Analisis' : 'Hasil Analisis'}
         actions={
           <>
             <span className="hidden items-center gap-2 rounded-pill bg-white px-3.5 py-2 text-[13px] text-ink-2 shadow-card md:inline-flex">
               <Fi name="list-check" size={13} className="text-primary" />
               <b className="font-semibold text-ink">{results.length - pendingCount}</b> dari {results.length} sel dievaluasi
             </span>
+            {pendingCount > 0 && (
+              <Button
+                className="h-11"
+                variant="outline-primary"
+                onClick={() => {
+                  setSaveErr('')
+                  setWithDoubt(confident.length === 0)
+                  setAskAll(true)
+                }}
+                title="Setujui hasil model untuk semua sel yang belum dievaluasi"
+              >
+                <Fi name="check-double" size={15} /> Setujui semua ({pendingCount})
+              </Button>
+            )}
             <Button className="h-11" variant={pendingCount ? 'outline' : 'primary'} onClick={() => (pendingCount ? setAskFinish(true) : finishNav())}>
-              Selesai evaluasi <Fi name="arrow-small-right" size={16} />
+              {editing ? 'Lanjut: simpan perubahan' : 'Selesai evaluasi'} <Fi name="arrow-small-right" size={16} />
             </Button>
           </>
         }
       />
 
+      {editing && <EditBanner />}
       <SummaryBanner results={results} evals={evals} threshold={threshold} />
       {saveErr && (
         <p role="alert" className="mt-4 flex items-center gap-1.5 rounded-[14px] bg-danger-bg px-4 py-3 text-[14px] text-danger-fg">
@@ -289,6 +377,14 @@ export default function HasilAnalisis() {
                 <div className="relative overflow-hidden rounded-[12px]">
                   <img src={c.img} alt="" className="h-[92px] w-full object-cover transition-transform duration-300 group-hover:scale-105" />
                   <span className="absolute left-1.5 top-1.5 rounded-md bg-ink/75 px-1.5 py-[1px] text-[11px] font-semibold text-white backdrop-blur">Sel {c.id}</span>
+                  {changed?.has(c.id) && (
+                    <span className="absolute bottom-1.5 left-1.5 rounded-md bg-violet-fg px-1.5 py-[1px] text-[11px] font-semibold text-white">Diubah</span>
+                  )}
+                  {c.locked && (
+                    <span className="absolute bottom-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-ink/75 text-white" title="Sudah masuk dataset latih ulang">
+                      <Fi name="lock" size={10} />
+                    </span>
+                  )}
                   {st && (
                     <span className={cx('absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full text-white shadow', st.c)}>
                       <Fi name={st.i} size={10} />
@@ -448,11 +544,17 @@ export default function HasilAnalisis() {
                 ) : (
                   <p className="mt-1 text-[13px] text-ink-3">Pilih salah satu. Anda bisa mengubahnya lagi nanti.</p>
                 )}
+                {r.locked && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink-3">
+                    <Fi name="lock" size={12} /> Koreksi sel ini sudah masuk dataset latih ulang model, jadi tidak bisa diubah lagi.
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap gap-2.5">
                 <Button
                   variant={ev?.kind === 'agree' ? 'primary' : 'outline-primary'}
                   className="h-12"
+                  disabled={r.locked}
                   onClick={() => {
                     setSaveErr('')
                     setAskAgree(true)
@@ -460,7 +562,7 @@ export default function HasilAnalisis() {
                 >
                   <Fi name="check" size={14} /> Setuju, verifikasi
                 </Button>
-                <Button variant={ev?.kind === 'corrected' ? 'danger' : 'outline-danger'} className="h-12" onClick={openCorrect}>
+                <Button variant={ev?.kind === 'corrected' ? 'danger' : 'outline-danger'} className="h-12" disabled={r.locked} onClick={openCorrect}>
                   <Fi name="pencil" size={14} /> Tidak, koreksi hasil
                 </Button>
               </div>
@@ -521,7 +623,7 @@ export default function HasilAnalisis() {
               </span>
             ) : (
               <span className="mr-auto hidden items-center gap-1.5 text-[12px] text-ink-3 sm:inline-flex">
-                <Fi name="database" size={12} /> Masuk ke dataset feedback untuk latih ulang
+                <Fi name="database" size={12} /> {editing ? 'Masuk dataset feedback setelah perubahan disimpan' : 'Masuk ke dataset feedback untuk latih ulang'}
               </span>
             )}
             <Button variant="outline" onClick={() => setCorrecting(false)} disabled={saving}>
@@ -592,9 +694,11 @@ export default function HasilAnalisis() {
         icon={done?.kind === 'corrected' ? 'pencil' : 'check'}
         title={done?.kind === 'corrected' ? `Koreksi Sel ${done?.cell} tersimpan` : `Sel ${done?.cell} diverifikasi`}
         sub={
-          done?.kind === 'corrected'
-            ? `${done.from} → ${done.to}. Koreksi masuk ke dataset feedback dan akan dipakai saat model dilatih ulang.`
-            : 'Hasil model untuk sel ini sudah Anda setujui.'
+          editing
+            ? `${done?.kind === 'corrected' ? `${done.from} → ${done.to}. ` : ''}Perubahan dicatat dan ikut tersimpan saat Anda menekan Simpan perubahan.`
+            : done?.kind === 'corrected'
+              ? `${done.from} → ${done.to}. Koreksi masuk ke dataset feedback dan akan dipakai saat model dilatih ulang.`
+              : 'Hasil model untuk sel ini sudah Anda setujui.'
         }
         actions={
           <>
@@ -602,7 +706,7 @@ export default function HasilAnalisis() {
               <Fi name="undo" size={14} /> Batalkan
             </Button>
             <Button onClick={proceed}>
-              {done?.nextId ? `Lanjut ke Sel ${done.nextId}` : 'Lanjut ke finalisasi'} <Fi name="arrow-small-right" size={16} />
+              {done?.nextId ? `Lanjut ke Sel ${done.nextId}` : editing ? 'Lanjut: simpan perubahan' : 'Lanjut ke finalisasi'} <Fi name="arrow-small-right" size={16} />
             </Button>
           </>
         }
@@ -610,8 +714,81 @@ export default function HasilAnalisis() {
         <div className="mx-auto h-1.5 w-full max-w-[280px] overflow-hidden rounded-pill bg-[#E5E7EB]">
           {done && <div key={done.cell + done.kind} className="h-full origin-left rounded-pill bg-primary" style={{ animation: `countdown ${AUTO_MS}ms linear both` }} />}
         </div>
-        <p className="mt-2 text-[12px] text-ink-3">{done?.nextId ? `Otomatis pindah ke Sel ${done.nextId}…` : 'Semua sel sudah dievaluasi. Membuka finalisasi…'}</p>
+        <p className="mt-2 text-[12px] text-ink-3">
+          {done?.nextId ? `Otomatis pindah ke Sel ${done.nextId}…` : editing ? 'Semua sel sudah dievaluasi. Membuka langkah simpan perubahan…' : 'Semua sel sudah dievaluasi. Membuka finalisasi…'}
+        </p>
       </SuccessDialog>
+
+      {/* Setujui semua: konfirmasi */}
+      <ConfirmDialog
+        open={askAll}
+        onClose={() => {
+          setAskAll(false)
+          setWithDoubt(false)
+        }}
+        onConfirm={agreeAll}
+        busy={saving}
+        disabled={!bulkTarget.length}
+        icon="check-double"
+        tone="primary"
+        title={bulkTarget.length ? `Setujui ${bulkTarget.length} sel sekaligus?` : 'Belum ada sel yang dipilih'}
+        sub="Hasil model untuk sel yang belum dievaluasi akan disetujui. Setelahnya Anda tetap bisa membuka tiap sel untuk mengubah atau mengoreksinya."
+        confirmLabel={`Ya, setujui ${bulkTarget.length} sel`}
+      >
+        {bulkTarget.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {bulkTarget.slice(0, 14).map((x) => (
+              <span key={x.id} className="relative">
+                <img src={x.img} alt={`Sel ${x.id}`} className="h-9 w-9 rounded-[10px] object-cover" />
+                <span className="absolute -bottom-1 -right-1 rounded-md bg-ink/80 px-1 text-[10px] font-semibold text-white">{x.id}</span>
+              </span>
+            ))}
+            {bulkTarget.length > 14 && <span className="grid h-9 place-items-center rounded-[10px] bg-surface px-2 text-[12px] font-semibold text-ink-2">+{bulkTarget.length - 14}</span>}
+          </div>
+        )}
+        {doubtful.length > 0 && (
+          <div className="mt-3 rounded-[14px] bg-warn-bg/70 px-3.5 py-3 text-[13px] text-warn-fg">
+            <p className="flex items-start gap-2">
+              <Fi name="triangle-warning" size={13} className="mt-[2px]" />
+              <span>
+                {doubtful.length} sel ragu (keyakinan di bawah {threshold}% atau dicurigai abnormal) {withDoubt ? 'ikut disetujui' : 'tidak ikut disetujui'}. Sebaiknya
+                sel ragu ditinjau satu per satu.
+              </span>
+            </p>
+            <Checkbox className="mt-2 text-[13px] text-ink" checked={withDoubt} onChange={(e) => setWithDoubt(e.target.checked)} label={`Ikut setujui ${doubtful.length} sel ragu juga`} />
+          </div>
+        )}
+        {saveErr && (
+          <p role="alert" className="mt-3 flex items-center gap-1.5 text-[13px] text-danger-fg">
+            <Fi name="exclamation" size={12} /> {saveErr}
+          </p>
+        )}
+      </ConfirmDialog>
+
+      {/* Setujui semua: selesai (bisa dibatalkan) */}
+      <SuccessDialog
+        open={!!bulkDone}
+        onClose={() => setBulkDone(null)}
+        icon="check-double"
+        title={`${bulkDone?.cells.length ?? 0} sel disetujui`}
+        sub={
+          editing
+            ? 'Perubahan dicatat dan ikut tersimpan saat Anda menekan Simpan perubahan.'
+            : bulkDone?.nextId
+              ? 'Masih ada sel yang belum dievaluasi. Tinjau sel tersebut sebelum finalisasi.'
+              : 'Semua sel sudah dievaluasi. Anda masih bisa membuka tiap sel untuk mengubahnya.'
+        }
+        actions={
+          <>
+            <Button variant="outline" onClick={undoAll}>
+              <Fi name="undo" size={14} /> Batalkan
+            </Button>
+            <Button onClick={afterBulk}>
+              {bulkDone?.nextId ? `Tinjau Sel ${bulkDone.nextId}` : editing ? 'Lanjut: simpan perubahan' : 'Lanjut ke finalisasi'} <Fi name="arrow-small-right" size={16} />
+            </Button>
+          </>
+        }
+      />
 
       {/* selesai tapi masih ada yang belum dievaluasi */}
       <ConfirmDialog

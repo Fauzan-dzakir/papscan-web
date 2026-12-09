@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_THRESHOLD } from '../lib/cells'
-import type { CellResult, Evaluation, ExamDetail, ExamStatus, FeedbackSummary, ModelInfo, Patient, PickedCell, Settings, UploadedFile } from '../types'
+import type { CellResult, Evaluation, ExamDetail, ExamStatus, FeedbackSummary, Group, ModelInfo, Patient, PickedCell, Settings, UploadedFile } from '../types'
 import { deleteExam, getExam, getFeedbackSummary, getModelInfo, getReviewQueues, getSettings, saveSettings } from '../services/api'
 import { useAuth } from './AuthContext'
 
@@ -29,6 +29,20 @@ export interface ExamDraft {
   modelVersion?: string
   /** kotak sel sudah dipilih dan menunggu dianalisis (halaman Proses Analisis) */
   pendingAnalysis?: boolean
+  /** kesimpulan dokter yang tersimpan (Normal / Abnormal) dan hasil menurut sel saat dimuat */
+  result?: Group | null
+  cellsResult?: Group | null
+  finalizedAt?: string
+  /** hasil final masih bisa diubah (batas waktu belum lewat) */
+  editable?: boolean
+  editableUntil?: string
+  editDaysLeft?: number | null
+  revision?: number
+  /**
+   * Mode ubah hasil: pemeriksaan final dibuka lagi. Perubahan evaluasi hanya di browser sampai dokter menekan
+   * "Simpan perubahan" (satu revisi); laporan lama tetap berlaku sampai saat itu.
+   */
+  editing?: boolean
 }
 
 interface AppState {
@@ -52,6 +66,8 @@ interface AppState {
   resetExam: () => void
   /** muat pemeriksaan dari server ke draf (lanjutkan evaluasi / pulihkan setelah refresh) */
   loadExam: (id: string, picked?: PickedCell[]) => Promise<ExamDraft>
+  /** buka hasil final dalam mode ubah hasil (gagal bila batas waktu perubahan sudah lewat) */
+  startEdit: (id: string) => Promise<ExamDraft>
   examLoading: boolean
   /** jumlah pemeriksaan yang belum diverifikasi (badge menu Review) */
   reviewCount: number
@@ -72,9 +88,12 @@ interface AppState {
 
 export const emptyExam: ExamDraft = { examId: null, status: null, date: '', patient: null, files: [], picked: [], results: [], evals: {}, conclusion: '', note: '' }
 
-/** Hanya nomor pemeriksaan + kotak sel yang disimpan di tab ini (bukan data pasien); sisanya diambil ulang dari server. */
+/**
+ * Hanya nomor pemeriksaan + kotak sel yang disimpan di tab ini (bukan data pasien); sisanya diambil ulang dari server.
+ * Dalam mode ubah hasil, evaluasi yang belum disimpan ikut disimpan (`edit`) supaya refresh tidak menghapusnya.
+ */
 const EXAM_KEY = 'papscan.exam'
-const readStoredExam = (): { examId: string; picked: PickedCell[] } | null => {
+const readStoredExam = (): { examId: string; picked: PickedCell[]; edit?: Record<number, Evaluation> } | null => {
   try {
     const raw = sessionStorage.getItem(EXAM_KEY)
     return raw ? JSON.parse(raw) : null
@@ -105,6 +124,13 @@ export function draftFromDetail(d: ExamDetail, picked?: PickedCell[]): ExamDraft
     reportId: d.reportId,
     modelMode: d.modelMode,
     modelVersion: label(d.model),
+    result: d.result,
+    cellsResult: d.cellsResult,
+    finalizedAt: label(d.finalizedAt),
+    editable: d.editable,
+    editableUntil: label(d.editableUntil),
+    editDaysLeft: d.editDaysLeft,
+    revision: d.revision,
   }
 }
 
@@ -168,16 +194,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => undefined)
   }, [])
 
-  const loadExam = useCallback(async (id: string, picked?: PickedCell[]) => {
+  /** `edit` = evaluasi mode ubah hasil yang belum disimpan (dipulihkan setelah refresh, bila masih boleh diubah). */
+  const loadExam = useCallback(async (id: string, picked?: PickedCell[], edit?: Record<number, Evaluation>) => {
     setExamLoading(true)
     try {
-      const d = draftFromDetail(await getExam(id), picked)
+      let d = draftFromDetail(await getExam(id), picked)
+      if (edit && d.editable) d = { ...d, editing: true, evals: edit }
       setExamRaw(d)
       return d
     } finally {
       setExamLoading(false)
     }
   }, [])
+
+  const startEdit = useCallback(
+    async (id: string) => {
+      const d = await loadExam(id)
+      if (!d.editable) throw new Error(`Batas waktu perubahan sudah lewat${d.editableUntil ? ` (${d.editableUntil})` : ''}. Hasil ini terkunci.`)
+      const next = { ...d, editing: true }
+      setExamRaw(next)
+      return next
+    },
+    [loadExam],
+  )
 
   // setelah login: ambil pengaturan & info model; pulihkan pemeriksaan yang sedang berjalan di tab ini
   const uid = user?.id
@@ -206,15 +245,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshReviewCount()
     const stored = readStoredExam()
     if (stored?.examId && !examRef.current.examId) {
-      loadExam(stored.examId, stored.picked).catch(() => sessionStorage.removeItem(EXAM_KEY))
+      loadExam(stored.examId, stored.picked, stored.edit).catch(() => sessionStorage.removeItem(EXAM_KEY))
     } else setExamLoading(false)
   }, [ready, uid, role, refreshModel, refreshFeedback, refreshReviewCount, loadExam])
 
   // simpan nomor pemeriksaan + kotak sel supaya refresh halaman tidak menghilangkan pekerjaan
   useEffect(() => {
-    if (exam.examId) sessionStorage.setItem(EXAM_KEY, JSON.stringify({ examId: exam.examId, picked: exam.picked.map(({ img: _img, ...c }) => c) }))
+    if (exam.examId)
+      sessionStorage.setItem(
+        EXAM_KEY,
+        JSON.stringify({ examId: exam.examId, picked: exam.picked.map(({ img: _img, ...c }) => c), edit: exam.editing ? exam.evals : undefined }),
+      )
     else if (!examLoading) sessionStorage.removeItem(EXAM_KEY)
-  }, [exam.examId, exam.picked, examLoading])
+  }, [exam.examId, exam.picked, exam.editing, exam.evals, examLoading])
 
   const setExam = useCallback((fn: (d: ExamDraft) => ExamDraft) => setExamRaw((d) => fn(d)), [])
 
@@ -248,6 +291,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setExam,
         resetExam,
         loadExam,
+        startEdit,
         examLoading,
         reviewCount,
         refreshReviewCount,

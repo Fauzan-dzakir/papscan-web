@@ -8,23 +8,27 @@ import type {
   ActiveUser,
   AdminStats,
   AnalyzeResponse,
+  BulkEvaluationResponse,
   CellType,
   Correction,
   DoctorDashboard,
   DraftExam,
   Evaluation,
+  EvaluationItem,
   EvaluationResponse,
   ExamDetail,
   ExamRecord,
   ExamStatus,
   FeedbackSummary,
   FinalizeResponse,
+  Group,
   ModelInfo,
   ModelVersion,
   Patient,
   PickedCell,
   RetrainJob,
   RetrainStart,
+  ReviseResponse,
   ReviewQueues,
   Settings,
   TestResult,
@@ -99,8 +103,17 @@ export const analyzeCells = (examId: string, cells: PickedCell[]) =>
 export const evaluateCell = (examId: string, cell: number, ev: Evaluation) =>
   api<EvaluationResponse>(`/api/exams/${enc(examId)}/cells/${cell}/evaluation`, send('PUT', ev))
 
-export const finalizeExam = (examId: string, data: { conclusion: string; note: string }) =>
+/** Evaluasi beberapa sel sekaligus (Setujui semua, atau membatalkannya). Semua tersimpan atau tidak sama sekali. */
+export const evaluateCells = (examId: string, items: EvaluationItem[]) =>
+  api<BulkEvaluationResponse>(`/api/exams/${enc(examId)}/evaluations`, send('POST', { items }))
+
+/** Verifikasi akhir: `result` = kesimpulan dokter (Normal / Abnormal). */
+export const finalizeExam = (examId: string, data: { result: Group; note: string }) =>
   api<FinalizeResponse>(`/api/exams/${enc(examId)}/finalize`, send('POST', data))
+
+/** Ubah hasil yang sudah final (selama batas waktu perubahan). Semua perubahan disimpan sekaligus sebagai satu revisi. */
+export const reviseExam = (examId: string, data: { result: Group; note: string; items: EvaluationItem[] }) =>
+  api<ReviseResponse>(`/api/exams/${enc(examId)}/revise`, send('POST', { ...data, conclusion: '' }))
 
 /* ---------- Pengaturan & model ---------- */
 export const getSettings = () => api<Settings>('/api/settings')

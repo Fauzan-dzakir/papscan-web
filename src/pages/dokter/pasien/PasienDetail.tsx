@@ -4,6 +4,8 @@ import { Button, ButtonLink } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { ResultBadge, StatusBadge } from '../../../components/ui/Badge'
 import { Crumbs } from '../../../components/ui/Misc'
+import { Fi } from '../../../components/ui/Icon'
+import { cx } from '../../../lib/cx'
 import { IconAction } from '../../../components/ui/Dropdown'
 import { createExam, getExamsByPatient, getPatient } from '../../../services/api'
 import { errMsg } from '../../../services/http'
@@ -12,6 +14,14 @@ import { emptyExam, useApp } from '../../../context/AppContext'
 import { useAuth } from '../../../context/AuthContext'
 import { can } from '../../../lib/roles'
 import type { ExamRecord, Patient } from '../../../types'
+
+/** Ringkasan sel pemeriksaan terakhir; kesimpulan dokter bisa berbeda dari hasil sel. */
+function lastSummary(e: ExamRecord) {
+  const n = e.abnormal ?? 0
+  const cells = n ? `${n} dari ${e.cells} sel abnormal (${(e.abnormalTypes ?? []).join(', ')}).` : `Semua ${e.cells} sel normal.`
+  const differs = (e.result === 'Abnormal') !== n > 0
+  return differs ? `${cells} Kesimpulan ditetapkan dokter.` : cells
+}
 
 export default function PasienDetail() {
   const canEdit = can.periksa(useAuth().user?.role)
@@ -87,9 +97,9 @@ export default function PasienDetail() {
               ['Tanggal lahir', p.birthDate || '-'],
               ['No. HP', p.phone || '-'],
               ['Alamat', p.address.split(',').slice(0, 2).join(',') || '-'],
-              ['HPHT', p.hpht ? '18 Nov 2026' : '-'],
+              ['HPHT', p.hpht || '-'],
               ['Kontrasepsi', p.contraception],
-              ['Catatan', p.id === 'RM-00231' ? 'Kontrol 6 bulan setelah hasil abnormal' : p.note || '-'],
+              ['Catatan', p.note || '-'],
             ].map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="text-ink-3">{k}</dt>
@@ -114,15 +124,30 @@ export default function PasienDetail() {
             ))}
           </div>
           {last && (
-            <div className={`rounded-card border px-6 py-5 ${last.result === 'Abnormal' ? 'border-[#FDBA8C] bg-[#FFF7ED] text-abnormal-fg' : 'border-[#BFDBFE] bg-[#EFF6FF] text-normal-fg'}`}>
-              <div className="text-[17px] font-semibold">
-                Hasil terakhir: {last.result} ({last.date})
+            <div
+              className={cx(
+                'flex items-center gap-4 rounded-card border px-6 py-5',
+                last.result === 'Abnormal' ? 'border-[#FDBA8C] bg-[#FFF7ED] text-abnormal-fg' : 'border-[#BFDBFE] bg-[#EFF6FF] text-normal-fg',
+              )}
+            >
+              <span
+                className={cx(
+                  'grid h-14 w-14 shrink-0 place-items-center rounded-[18px] text-white shadow-pop',
+                  last.result === 'Abnormal' ? 'bg-[linear-gradient(135deg,#F97316,#C2410C)]' : 'bg-[linear-gradient(135deg,#3B82F6,#1D4ED8)]',
+                )}
+              >
+                <Fi name={last.result === 'Abnormal' ? 'triangle-warning' : 'shield-check'} size={24} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12px] font-bold uppercase tracking-[.12em]">Kesimpulan terakhir pasien</div>
+                <div className="text-[26px] font-bold leading-tight tracking-title">{last.result === 'Abnormal' ? 'ABNORMAL' : 'NORMAL'}</div>
+                <p className="mt-0.5 text-[14px]">
+                  {lastSummary(last)} {last.result === 'Abnormal' ? 'Disarankan tindak lanjut (mis. kolposkopi) sesuai keputusan dokter.' : 'Lanjutkan skrining rutin sesuai jadwal.'}
+                </p>
+                <p className="mt-1 text-[13px] opacity-80">
+                  {last.id} · {last.date} · diverifikasi {last.doctor}
+                </p>
               </div>
-              <p className="mt-1 text-[14px]">
-                {last.result === 'Abnormal'
-                  ? `3 dari ${last.cells} sel terdeteksi abnormal (Koilocytotic, Metaplastic). Disarankan kolposkopi sesuai keputusan dokter.`
-                  : `Semua ${last.cells} sel normal. Lanjutkan skrining rutin sesuai jadwal.`}
-              </p>
             </div>
           )}
         </div>

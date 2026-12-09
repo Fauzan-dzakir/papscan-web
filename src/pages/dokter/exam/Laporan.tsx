@@ -7,16 +7,17 @@ import { cx } from '../../../lib/cx'
 import { useApp } from '../../../context/AppContext'
 import { getExam } from '../../../services/api'
 import { errMsg } from '../../../services/http'
-import type { ExamDetail } from '../../../types'
-import { useExamDraft } from './shared'
+import type { ExamDetail, Group } from '../../../types'
+import { EXAM_PATH, useExamDraft } from './shared'
 import { finalType } from './HasilAnalisis'
 
 export default function Laporan() {
   const draft = useExamDraft()
-  const { resetExam } = useApp()
+  const { resetExam, startEdit } = useApp()
   const nav = useNavigate()
   const [d, setD] = useState<ExamDetail | null>(null)
   const [error, setError] = useState('')
+  const [opening, setOpening] = useState(false)
 
   // isi laporan diambil dari server (data yang benar-benar tersimpan)
   useEffect(() => {
@@ -33,18 +34,46 @@ export default function Laporan() {
     return { r, t, corrected: t !== r.predicted }
   })
   const abn = finals.filter((f) => groupOf(f.t) === 'Abnormal')
-  const isAbn = abn.length > 0
+  const byCells: Group = d?.cellsResult ?? (abn.length > 0 ? 'Abnormal' : 'Normal')
+  // kesimpulan akhir = keputusan dokter (bawaannya sama dengan hasil sel)
+  const result: Group = d?.result ?? draft.result ?? byCells
+  const isAbn = result === 'Abnormal'
+  const override = result !== byCells
+  const abnText = abn.length
+    ? `${abn.length} dari ${results.length} sel abnormal (${Array.from(new Set(abn.map((a) => a.t))).join(', ')})`
+    : `semua ${results.length} sel normal`
   const note = d?.note ?? draft.note
+  const revision = d?.revision ?? 0
 
   const print = () => window.print()
+
+  /** Buka lagi hasil ini dalam mode ubah hasil (selama batas waktu perubahan). */
+  const edit = async () => {
+    setOpening(true)
+    setError('')
+    try {
+      await startEdit(draft.examId!)
+      nav(EXAM_PATH.results)
+    } catch (e) {
+      setError(errMsg(e))
+      setOpening(false)
+    }
+  }
 
   return (
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-card border border-[#D9F08A] bg-primary-soft px-5 py-4">
         <p className="text-[15px] text-primary-dark">
-          <b className="font-semibold">Hasil tersimpan.</b> Pemeriksaan {p.name} berstatus {d?.status ?? draft.status ?? 'Terverifikasi'} di riwayat pasien.
+          <b className="font-semibold">{revision > 0 ? `Perubahan tersimpan (revisi ke-${revision}).` : 'Hasil tersimpan.'}</b> Pemeriksaan {p.name} berstatus{' '}
+          {d?.status ?? draft.status ?? 'Terverifikasi'} di riwayat pasien.
+          {d?.editable && <span className="block text-[13px] text-ink-2">Masih bisa diubah dokter sampai {d.editableUntil}.</span>}
         </p>
-        <div className="flex gap-2.5">
+        <div className="flex flex-wrap gap-2.5">
+          {d?.editable && (
+            <Button variant="outline" className="h-12 gap-2" onClick={edit} disabled={opening}>
+              <Fi name={opening ? 'spinner' : 'pencil'} size={14} className={opening ? 'spin' : undefined} /> Ubah hasil
+            </Button>
+          )}
           <Button className="h-12" onClick={print} title="Pilih 'Simpan sebagai PDF' di dialog cetak">
             Unduh PDF
           </Button>
@@ -80,6 +109,7 @@ export default function Laporan() {
             <div className="text-right text-[14px]">
               <div className="text-ink-2">No. laporan</div>
               <div className="font-semibold">{d?.reportId ?? draft.reportId ?? '-'}</div>
+              {revision > 0 && <div className="text-[12px] text-ink-3">Revisi ke-{revision}</div>}
             </div>
           </header>
 
@@ -98,9 +128,12 @@ export default function Laporan() {
           </dl>
 
           <div className={cx('mt-5 flex items-center gap-4 rounded-[12px] border px-4 py-3', isAbn ? 'border-[#FDBA8C] bg-[#FFF7ED]' : 'border-[#BFDBFE] bg-[#EFF6FF]')}>
-            <span className={cx('text-[19px] font-bold', isAbn ? 'text-abnormal-strong' : 'text-primary')}>{isAbn ? 'ABNORMAL' : 'NORMAL'}</span>
+            <span className="shrink-0 leading-none">
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-3">Kesimpulan</span>
+              <span className={cx('mt-1 block text-[19px] font-bold', isAbn ? 'text-abnormal-strong' : 'text-primary')}>{isAbn ? 'ABNORMAL' : 'NORMAL'}</span>
+            </span>
             <span className={cx('text-[14px]', isAbn ? 'text-abnormal-fg' : 'text-normal-fg')}>
-              {isAbn ? `${abn.length} dari ${results.length} sel abnormal (${Array.from(new Set(abn.map((a) => a.t))).join(', ')})` : `Semua ${results.length} sel normal`}
+              {override ? `Ditetapkan dokter, berbeda dari hasil sel: ${abnText}.` : abnText.charAt(0).toUpperCase() + abnText.slice(1)}
             </span>
           </div>
 
@@ -142,6 +175,12 @@ export default function Laporan() {
               <div className="text-[14px] text-ink-2">Diverifikasi oleh</div>
               <div className="mt-12 border-t border-ink pt-2 text-[14px] font-semibold">{d?.verifiedBy ?? '-'}</div>
               <div className="text-[12px] text-ink-3">{d?.savedAt ?? draft.savedAt ?? '-'}</div>
+              {revision > 0 && (
+                <div className="mt-1 text-[12px] text-ink-3">
+                  Diperbarui {d?.revisedAt}
+                  {d?.revisedBy && d.revisedBy !== d.verifiedBy ? ` oleh ${d.revisedBy}` : ''}
+                </div>
+              )}
             </div>
           </div>
         </article>
