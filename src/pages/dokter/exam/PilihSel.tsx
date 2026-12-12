@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as RPointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from '../../../components/ui/Button'
+import { Button, btnClass } from '../../../components/ui/Button'
 import { Card, PageHeader } from '../../../components/ui/Card'
 import { Stepper } from '../../../components/ui/Stepper'
 import { Fi } from '../../../components/ui/Icon'
 import { CellThumb, CropThumb, Toast } from '../../../components/ui/Misc'
+import { ConfirmDialog } from '../../../components/ui/Overlay'
 import { cx } from '../../../lib/cx'
 import { useToast } from '../../../lib/useToast'
 import { useApp } from '../../../context/AppContext'
@@ -16,19 +17,49 @@ import { EXAM_PATH, InfoBar, useExamDraft } from './shared'
 const MIN_SIZE = 3
 const MAX_SIZE = 30
 const MAX_CELLS = 60
+/** ukuran kotak baru bila lapang pandang belum punya kotak (persen lebar gambar) */
+const DEFAULT_SIZE = 8.5
+/** gerakan pointer lebih pendek dari ini dihitung klik, bukan menggambar kotak */
+const CLICK_PX = 6
 
 type Drag = { id: number; kind: 'move' | 'resize'; sx: number; sy: number; ox: number; oy: number; os: number; dirX: number; dirY: number; moved: boolean }
+/** kotak yang sedang digambar dengan alat Tambah kotak (piksel, relatif terhadap gambar yang tampil) */
+type Draw = { x0: number; y0: number; x1: number; y1: number; w: number; h: number }
+type Box = Pick<PickedCell, 'x' | 'y' | 'size'>
+type Tool = 'edit' | 'add'
+
+const TOOLS: { k: Tool; icon: string; label: string; title: string }[] = [
+  { k: 'edit', icon: 'cursor', label: 'Edit kotak', title: 'Pilih, geser, dan ubah ukuran kotak' },
+  { k: 'add', icon: 'square-plus', label: 'Tambah kotak', title: 'Klik di tengah sel atau seret untuk menambah kotak, termasuk di atas kotak lain' },
+]
+
+const median = (v: number[]) => {
+  const s = [...v].sort((a, b) => a - b)
+  const m = s.length >> 1
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+/**
+ * Dua kotak menandai sel yang sama bila pusat masing-masing ada di dalam kotak yang lain.
+ * Kotak kecil untuk sel tetangga yang terletak di dalam kotak besar tidak dihitung sama.
+ */
+function sameCell(a: Box, b: Box, aspect: number) {
+  const dx = Math.abs(a.x - b.x)
+  const dy = Math.abs(a.y - b.y) / aspect // y dalam persen tinggi → satuan persen lebar, sama dengan size
+  return Math.max(dx, dy) < Math.min(a.size, b.size) / 2
+}
 
 export default function PilihSel() {
   const draft = useExamDraft()
   const { setExam, model } = useApp()
   const nav = useNavigate()
-  const toast = useToast()
+  const toast = useToast(4500)
   const p = draft.patient!
   const examId = draft.examId!
   const fields = draft.files.filter((f) => f.status === 'Valid')
   const [fi, setFi] = useState(0)
-  const [mode, setMode] = useState<'auto' | 'manual'>('auto')
+  /** alat di atas gambar: edit = pilih, geser & ubah ukuran kotak; add = klik/seret untuk menambah kotak */
+  const [tool, setTool] = useState<Tool>('edit')
   const [cells, setCells] = useState<PickedCell[]>(() => {
     const ids = fields.map((f) => f.id)
     return draft.picked.filter((c) => ids.includes(c.field))
@@ -36,8 +67,12 @@ export default function PilihSel() {
   const [hover, setHover] = useState<number | null>(null)
   const [active, setActive] = useState<number | null>(null)
   const [detecting, setDetecting] = useState(false)
+  const [draw, setDraw] = useState<Draw | null>(null)
+  const [askRedetect, setAskRedetect] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
+  const drawRef = useRef<Draw | null>(null)
+  const skipClick = useRef(false)
   const tried = useRef(new Set<string>())
   const cellsRef = useRef(cells)
   cellsRef.current = cells
@@ -52,6 +87,10 @@ export default function PilihSel() {
   const usedFields = new Set(selected.map((c) => c.field)).size
   const numbered = useMemo(() => cells.map((c, i) => ({ ...c, n: i + 1 })), [cells])
   const activeCell = numbered.find((c) => c.id === active) ?? null
+  const autoOnField = fieldCells.some((c) => !c.manual)
+  // kotak baru dari klik dibuat seukuran kotak lain di lapang pandang ini (median), jadi jarang perlu diubah
+  const sizePool = fieldCells.length ? fieldCells : cells
+  const clickSize = sizePool.length ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, median(sizePool.map((c) => c.size)))) : DEFAULT_SIZE
 
   const update = useCallback((id: number, patch: Partial<PickedCell>) => {
     // kotak berubah → crop lama tidak berlaku lagi, dipotong ulang saat analisis
@@ -69,22 +108,37 @@ export default function PilihSel() {
     return { x: Math.min(100 - hw, Math.max(hw, x)), y: Math.min(100 - hh, Math.max(hh, y)) }
   }
 
-  /** Usulan kotak sel dari server (pengolahan citra klasik); dokter tetap memeriksa dan merapikan. */
-  const autoDetect = async (force = true) => {
-    setMode('auto')
+  /**
+   * Usulan kotak sel dari server (pengolahan citra klasik); dokter tetap memeriksa, merapikan, dan menambah kotak.
+   * `replace` = deteksi ulang: kotak otomatis lama di lapang pandang ini diganti. Kotak tambahan dokter selalu tetap,
+   * dan sel yang sudah punya kotak tidak diusulkan lagi.
+   */
+  const detect = async (replace = false) => {
+    setAskRedetect(false)
+    if (!field || detecting) return
+    const fid = field.id
+    const asp = aspect
+    tried.current.add(fid)
     setActive(null)
-    if (!field || detecting || cellsRef.current.some((c) => c.field === field.id && !c.manual)) return
-    if (!force && tried.current.has(field.id)) return
-    tried.current.add(field.id)
     setDetecting(true)
     try {
-      const start = Math.max(0, ...cellsRef.current.map((c) => c.id)) + 1
-      const found = await detectCells(examId, field.id, start)
-      if (!found.length) toast.fire('Tidak ada sel yang terdeteksi otomatis. Tambahkan kotak dengan Crop manual.')
-      setCells((cur) => {
-        let id = Math.max(0, ...cur.map((c) => c.id)) + 1
-        return [...cur, ...found.map((c) => ({ ...c, id: id++, selected: true, manual: false }))]
-      })
+      const found = await detectCells(examId, fid, Math.max(0, ...cellsRef.current.map((c) => c.id)) + 1)
+      const cur = cellsRef.current
+      const keep = replace ? cur.filter((c) => c.field !== fid || c.manual) : cur
+      const own = keep.filter((c) => c.field === fid)
+      const fresh = found.filter((f) => !own.some((c) => sameCell(c, f, asp)))
+      let id = Math.max(0, ...keep.map((c) => c.id)) + 1
+      const added = fresh.map((c) => ({ ...c, id: id++, field: fid, selected: true, manual: false }))
+      // deteksi ulang: kotak otomatis kembali ke urutan lamanya, jadi nomor sel tidak bergeser
+      const at = replace ? cur.findIndex((c) => c.field === fid && !c.manual) : -1
+      const next = at >= 0 ? [...keep.slice(0, at), ...added, ...keep.slice(at)] : [...keep, ...added]
+      cellsRef.current = next
+      setCells(next)
+      if (!found.length) {
+        setTool('add')
+        toast.fire('Tidak ada sel yang terdeteksi otomatis. Klik di tengah sel untuk menambah kotak.')
+      } else if (!fresh.length) toast.fire('Semua sel hasil deteksi sudah punya kotak.')
+      else toast.fire(`${fresh.length} sel terdeteksi otomatis. Ada yang terlewat? Pakai Tambah kotak.`)
     } catch (e) {
       toast.fire(errMsg(e))
     } finally {
@@ -92,22 +146,57 @@ export default function PilihSel() {
     }
   }
 
-  // lapang pandang yang belum punya kotak: langsung jalankan deteksi otomatis sekali
+  // lapang pandang yang belum punya kotak: deteksi otomatis langsung dijalankan sekali
   useEffect(() => {
-    if (mode === 'auto' && field && !cellsRef.current.some((c) => c.field === field.id)) autoDetect(false)
+    if (field && !detecting && !tried.current.has(field.id) && !cellsRef.current.some((c) => c.field === field.id)) detect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [field?.id])
+  }, [field?.id, detecting])
 
-  const onImageClick = (e: MouseEvent<HTMLDivElement>) => {
+  const chooseTool = (t: Tool) => {
+    setTool(t)
+    if (t === 'add') setActive(null)
+  }
+
+  /** Kotak dari alat Tambah kotak: klik = kotak seukuran sel lain berpusat di titik klik; seret = persegi dari titik awal ke pointer. */
+  const boxFromDraw = (d: Draw): Box => {
+    const dx = d.x1 - d.x0
+    const dy = d.y1 - d.y0
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    if (side < CLICK_PX) return { size: clickSize, ...clampPos((d.x0 / d.w) * 100, (d.y0 / d.h) * 100, clickSize) }
+    const size = Math.min(MAX_SIZE, Math.max(MIN_SIZE, (side / d.w) * 100))
+    const cx = d.x0 + ((Math.sign(dx) || 1) * side) / 2
+    const cy = d.y0 + ((Math.sign(dy) || 1) * side) / 2
+    return { size, ...clampPos((cx / d.w) * 100, (cy / d.h) * 100, size) }
+  }
+
+  const addBox = (b: Box) => {
     if (!field) return
-    if (mode !== 'manual') return setActive(null)
-    const r = e.currentTarget.getBoundingClientRect()
-    const size = 8.5
-    const pos = clampPos(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100, size)
-    const id = Math.max(0, ...cells.map((c) => c.id)) + 1
-    setCells((cur) => [...cur, { id, field: field.id, ...pos, size, selected: true, manual: true }])
+    const id = Math.max(0, ...cellsRef.current.map((c) => c.id)) + 1
+    const next = [...cellsRef.current, { id, field: field.id, ...b, selected: true, manual: true }]
+    cellsRef.current = next
+    setCells(next)
     setActive(id)
   }
+
+  // alat Tambah kotak: tekan di mana saja pada gambar, termasuk di atas kotak lain (kotak lain tidak menangkap pointer)
+  const onStagePointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    if (tool !== 'add' || e.button !== 0) return
+    e.preventDefault()
+    const r = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX - r.left
+    const y = e.clientY - r.top
+    setActive(null)
+    drawRef.current = { x0: x, y0: y, x1: x, y1: y, w: r.width, h: r.height }
+    setDraw(drawRef.current)
+  }
+
+  const onStageClick = () => {
+    if (skipClick.current) return void (skipClick.current = false)
+    if (tool === 'edit') setActive(null)
+  }
+
+  // pratinjau kotak yang sedang digambar (klik tanpa seret tidak perlu pratinjau)
+  const preview = draw && Math.max(Math.abs(draw.x1 - draw.x0), Math.abs(draw.y1 - draw.y0)) >= CLICK_PX ? boxFromDraw(draw) : null
 
   // ---- geser & ubah ukuran dengan pointer ----
   const startDrag = (e: RPointerEvent, c: PickedCell, kind: Drag['kind'], dirX = 1, dirY = 1) => {
@@ -119,8 +208,14 @@ export default function PilihSel() {
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
-      const d = drag.current
       const r = stage.current?.getBoundingClientRect()
+      const dr = drawRef.current
+      if (dr && r) {
+        drawRef.current = { ...dr, x1: Math.min(r.width, Math.max(0, e.clientX - r.left)), y1: Math.min(r.height, Math.max(0, e.clientY - r.top)) }
+        setDraw(drawRef.current)
+        return
+      }
+      const d = drag.current
       if (!d || !r) return
       const dx = ((e.clientX - d.sx) / r.width) * 100
       const dy = ((e.clientY - d.sy) / r.height) * 100
@@ -137,25 +232,45 @@ export default function PilihSel() {
         update(d.id, { size, ...clampPos(d.ox, d.oy, size) })
       }
     }
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      const dr = drawRef.current
+      if (dr) {
+        drawRef.current = null
+        setDraw(null)
+        if (e.type === 'pointerup') addBox(boxFromDraw(dr))
+      }
+      if (drag.current?.moved) {
+        // kotak diseret lalu dilepas di luar kotak: klik yang menyusul jangan sampai melepas pilihan kotak
+        skipClick.current = true
+        window.setTimeout(() => (skipClick.current = false), 0)
+      }
       drag.current = null
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
     }
   })
 
-  // ---- keyboard: panah = geser, +/- = ukuran, Delete = hapus, Esc = lepas ----
+  // ---- keyboard: panah = geser, +/- = ukuran, Delete = hapus, Esc = lepas / selesai menambah kotak ----
   useEffect(() => {
-    if (active === null) return
     const onKey = (e: KeyboardEvent) => {
+      if (askRedetect) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range') return
       const c = cells.find((x) => x.id === active)
-      if (!c) return
+      if (!c) {
+        if (e.key !== 'Escape') return
+        if (drawRef.current) {
+          drawRef.current = null
+          setDraw(null)
+        } else if (tool === 'add') setTool('edit')
+        return
+      }
       const step = e.shiftKey ? 2 : 0.5
       const mv: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }
       if (mv[e.key]) {
@@ -228,32 +343,44 @@ export default function PilihSel() {
                 </span>
               )}
             </div>
-            <div className="inline-flex gap-1 rounded-pill bg-[#EEF0F4] p-1">
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={() => autoDetect()}
-                disabled={detecting}
-                className={cx('inline-flex h-9 items-center gap-2 rounded-pill px-4 text-[14px] transition', mode === 'auto' ? 'bg-white font-semibold text-primary shadow-card' : 'text-ink-2 hover:text-ink')}
+                type="button"
+                onClick={() => (autoOnField ? setAskRedetect(true) : detect())}
+                disabled={detecting || !field}
+                title={autoOnField ? 'Ganti kotak otomatis di lapang pandang ini dengan hasil deteksi ulang' : 'Cari sel otomatis di lapang pandang ini'}
+                className={btnClass('outline', 'sm', 'h-11 gap-2')}
               >
-                <Fi name={detecting ? 'spinner' : 'magic-wand'} size={14} className={detecting ? 'spin' : undefined} /> {detecting ? 'Mendeteksi…' : 'Deteksi otomatis'}
+                <Fi name={detecting ? 'spinner' : autoOnField ? 'refresh' : 'magic-wand'} size={14} className={detecting ? 'spin' : undefined} />
+                {detecting ? 'Mendeteksi…' : autoOnField ? 'Deteksi ulang' : 'Deteksi otomatis'}
               </button>
-              <button
-                onClick={() => setMode('manual')}
-                className={cx('inline-flex h-9 items-center gap-2 rounded-pill px-4 text-[14px] transition', mode === 'manual' ? 'bg-white font-semibold text-primary shadow-card' : 'text-ink-2 hover:text-ink')}
-              >
-                <Fi name="square-dashed" size={14} /> Crop manual
-              </button>
+              <div role="group" aria-label="Alat kotak sel" className="inline-flex gap-1 rounded-pill bg-[#EEF0F4] p-1">
+                {TOOLS.map((t) => (
+                  <button
+                    key={t.k}
+                    type="button"
+                    aria-pressed={tool === t.k}
+                    title={t.title}
+                    onClick={() => chooseTool(t.k)}
+                    className={cx('inline-flex h-9 items-center gap-2 rounded-pill px-4 text-[14px] transition', tool === t.k ? 'bg-white font-semibold text-primary shadow-card' : 'text-ink-2 hover:text-ink')}
+                  >
+                    <Fi name={t.icon} size={14} /> {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           {field ? (
             <div
               ref={stage}
-              onClick={onImageClick}
-              className={cx('relative mt-4 touch-none select-none overflow-hidden rounded-[18px] bg-surface', mode === 'manual' && 'cursor-crosshair')}
+              onPointerDown={onStagePointerDown}
+              onClick={onStageClick}
+              className={cx('relative mt-4 touch-none select-none overflow-hidden rounded-[18px] bg-surface', tool === 'add' && 'cursor-crosshair')}
               style={{ aspectRatio: `${aspect}` }}
             >
               <img src={field.preview} alt={`Lapang pandang ${field.name}`} className="absolute inset-0 h-full w-full object-cover" draggable={false} />
-              {active !== null && <div className="pointer-events-none absolute inset-0 bg-ink/20 transition-opacity" />}
+              {active !== null && tool === 'edit' && <div className="pointer-events-none absolute inset-0 bg-ink/20 transition-opacity" />}
               {numbered
                 .filter((c) => c.field === field.id)
                 .map((c) => {
@@ -274,6 +401,8 @@ export default function PilihSel() {
                         c.selected ? 'border-[#14B85A]' : 'border-dashed border-white/90',
                         isActive && 'z-10 border-lime shadow-[0_0_0_9999px_rgba(15,23,42,.0)] ring-2 ring-white',
                         hover === c.id && !isActive && 'ring-4 ring-[#14B85A]/30',
+                        // saat menambah kotak, kotak lain tembus klik supaya sel yang tertutup kotak tetap bisa diberi kotak
+                        tool === 'add' && !isActive && 'pointer-events-none',
                       )}
                       style={{ left: `${c.x}%`, top: `${c.y}%`, width: `${c.size}%`, aspectRatio: '1' }}
                     >
@@ -303,7 +432,14 @@ export default function PilihSel() {
                     </div>
                   )
                 })}
-              {mode === 'manual' && fieldCells.length === 0 && (
+              {preview && (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-[4px] border-2 border-dashed border-[#14B85A] bg-[#14B85A]/10"
+                  style={{ left: `${preview.x}%`, top: `${preview.y}%`, width: `${preview.size}%`, aspectRatio: '1' }}
+                />
+              )}
+              {tool === 'add' && fieldCells.length === 0 && !draw && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-pill bg-ink/80 px-4 py-2 text-[13px] text-white">Klik di tengah sel untuk menambah kotak</div>
               )}
             </div>
@@ -365,12 +501,19 @@ export default function PilihSel() {
             </div>
           ) : (
             <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-3">
-              {[
-                ['cursor', mode === 'manual' ? 'Klik gambar untuk menambah kotak' : 'Klik kotak untuk mengedit'],
-                ['arrows', 'Seret kotak untuk menggeser'],
-                ['expand', 'Tarik sudut untuk ubah ukuran'],
-                ['trash', 'Delete untuk menghapus'],
-              ].map(([ic, t]) => (
+              {(tool === 'add'
+                ? [
+                    ['cursor', 'Klik di tengah sel untuk menambah kotak'],
+                    ['square-dashed', 'Atau seret untuk menggambar kotak'],
+                    ['cross-small', 'Esc untuk selesai menambah'],
+                  ]
+                : [
+                    ['cursor', 'Klik kotak untuk mengedit'],
+                    ['arrows', 'Seret kotak untuk menggeser'],
+                    ['expand', 'Tarik sudut untuk ubah ukuran'],
+                    ['trash', 'Delete untuk menghapus'],
+                  ]
+              ).map(([ic, t]) => (
                 <span key={t} className="inline-flex items-center gap-1.5">
                   <Fi name={ic} size={12} /> {t}
                 </span>
@@ -417,6 +560,7 @@ export default function PilihSel() {
                       onClick={() => {
                         const idx = fields.findIndex((f) => f.id === c.field)
                         if (idx >= 0) setFi(idx)
+                        setTool('edit')
                         setActive(c.id)
                       }}
                       className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition hover:bg-primary-soft hover:text-primary"
@@ -430,7 +574,7 @@ export default function PilihSel() {
                 </li>
               )
             })}
-            {numbered.length === 0 && <li className="py-6 text-center text-[14px] text-ink-3">Belum ada sel. Pakai deteksi otomatis atau crop manual.</li>}
+            {numbered.length === 0 && <li className="py-6 text-center text-[14px] text-ink-3">Belum ada sel. Pakai Deteksi otomatis atau Tambah kotak.</li>}
           </ul>
           <div className="mt-4 border-t border-line pt-4">
             <Button className="h-12 w-full" disabled={selected.length === 0 || tooMany || noModel} onClick={analyze}>
@@ -449,6 +593,15 @@ export default function PilihSel() {
         </Card>
       </div>
       <Toast show={toast.show}>{toast.msg}</Toast>
+      <ConfirmDialog
+        open={askRedetect}
+        onClose={() => setAskRedetect(false)}
+        onConfirm={() => detect(true)}
+        icon="refresh"
+        title="Deteksi ulang lapang pandang ini?"
+        sub="Kotak hasil deteksi otomatis di lapang pandang ini diganti dengan hasil deteksi ulang, jadi perubahan pada kotak-kotak itu (digeser, diubah ukurannya, atau dihapus) hilang. Kotak yang Anda tambahkan sendiri tetap ada."
+        confirmLabel="Ya, deteksi ulang"
+      />
     </>
   )
 }
