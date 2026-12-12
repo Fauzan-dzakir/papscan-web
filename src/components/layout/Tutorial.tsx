@@ -28,7 +28,7 @@ const STEPS: Step[] = [
     icon: 'microscope',
     title: 'Pemeriksaan Baru',
     body: 'Mulai pemeriksaan dalam 4 langkah:',
-    points: ['Pilih pasien terdaftar atau tambah pasien baru', 'Upload foto lapang pandang', 'Pilih sel (otomatis atau crop manual)', 'Baca hasil, lalu setujui atau koreksi tiap sel'],
+    points: ['Pilih pasien terdaftar atau tambah pasien baru', 'Upload foto lapang pandang', 'Pilih sel: deteksi otomatis, lalu tambah atau rapikan kotaknya', 'Baca hasil, lalu setujui atau koreksi tiap sel'],
   },
   { target: 'nav-pasien', icon: 'users', title: 'Pasien', body: 'Data pasien dan seluruh riwayat pap smear masing-masing. Cari berdasarkan nama atau nomor rekam medis.' },
   { target: 'nav-riwayat', icon: 'time-past', title: 'Riwayat Pemeriksaan', body: 'Semua hasil yang tersimpan beserta status verifikasinya. Laporan bisa dicetak atau diunduh sebagai PDF dari sini.' },
